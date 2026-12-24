@@ -3,9 +3,9 @@
 // rendered by the sidebar.
 
 import { useRef, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, CircleAlert, Square } from "lucide-react";
 
-import { invokePluginAction, type PluginUiEntry } from "../../lib/api";
+import { BROWSER_VOICE_MAX_DURATION_MS, invokePluginAction, type PluginUiEntry } from "../../lib/api";
 import { usePluginUiEntries, usePluginUiPoke } from "../../lib/pluginUiContext";
 import {
   byOrder,
@@ -26,13 +26,13 @@ import { PluginPaneBody } from "./PluginPane";
 // A plugin's tone tints the card, so it keeps CARD's shape and edge without its fill.
 const TONED_CARD = "rounded-xl max-md:rounded-2xl border border-surface-700/50 shadow-md px-4 py-3";
 import { BadgeChip, BadgeItems, Spinner } from "./SlotChrome";
-import { objectList, pluginLinkProps, renderIcon, safeHref } from "./slotPayload";
-
-export interface ComposerActionSnapshot {
-  text: string;
-  selectionStart: number;
-  selectionEnd: number;
-}
+import type { ComposerActionSnapshot } from "./composerDraftOperation";
+import { isObject, objectList, pluginLinkProps, renderIcon, safeHref, str } from "./slotPayload";
+import {
+  formatBrowserVoiceElapsed,
+  usePluginBrowserVoiceInput,
+  type BrowserVoicePhase,
+} from "./usePluginBrowserVoiceInput";
 
 /** An entry is a single badge or an `items` list; `items: []` clears it. */
 export function EntryBadge({ entry }: { entry: PluginUiEntry }) {
@@ -184,9 +184,97 @@ export function PluginComposerActions({
   sessionId: string;
   getSnapshot: () => ComposerActionSnapshot;
 }) {
-  return sessionEntries(usePluginUiEntries(), "composer-action", sessionId).map((entry) => (
-    <ComposerActionButton key={entryKey(entry)} entry={entry} sessionId={sessionId} getSnapshot={getSnapshot} />
-  ));
+  return sessionEntries(usePluginUiEntries(), "composer-action", sessionId).map((entry) => {
+    const method = payloadStr(entry, "method");
+    return isVoiceInput(entry) && method ? (
+      <VoiceInputButton
+        key={`${entryKey(entry)}:${sessionId}:${method}`}
+        entry={entry}
+        method={method}
+        sessionId={sessionId}
+        getSnapshot={getSnapshot}
+      />
+    ) : (
+      <ComposerActionButton key={entryKey(entry)} entry={entry} sessionId={sessionId} getSnapshot={getSnapshot} />
+    );
+  });
+}
+
+const COMPOSER_ACTION_CLASS =
+  "inline-flex h-8 items-center justify-center gap-1 rounded-md border border-surface-700 bg-surface-800 px-2.5 text-[12px] md:text-meta hover:bg-surface-700 disabled:cursor-not-allowed disabled:opacity-60 transition-colors duration-100";
+
+function isVoiceInput(entry: PluginUiEntry): boolean {
+  const action = entry.payload.browser_action;
+  return isObject(action) && str(action, "kind") === "voice-input";
+}
+
+function VoiceInputButton({
+  entry,
+  method,
+  sessionId,
+  getSnapshot,
+}: {
+  entry: PluginUiEntry;
+  method: string;
+  sessionId: string;
+  getSnapshot: () => ComposerActionSnapshot;
+}) {
+  const label = payloadStr(entry, "label") ?? "";
+  const { elapsedMs, error, phase, supported, toggle } = usePluginBrowserVoiceInput({
+    pluginId: entry.plugin_id,
+    actionId: entry.id,
+    method,
+    sessionId,
+    getSnapshot,
+    onAccepted: usePluginUiPoke(),
+  });
+  if (!label) return null;
+  const elapsed = formatBrowserVoiceElapsed(elapsedMs);
+  const idleTitle = supported
+    ? payloadStr(entry, "tooltip") || label
+    : "Browser microphone capture needs a microphone and a secure (https) page";
+  const copy: Record<BrowserVoicePhase, { text: string; title: string; name: string }> = {
+    idle: { text: label, title: idleTitle, name: label },
+    starting: { text: "Cancel", title: "Cancel microphone request", name: "Cancel microphone request" },
+    recording: {
+      text: `Stop ${elapsed}`,
+      title: `Recording. Click to stop. Maximum ${BROWSER_VOICE_MAX_DURATION_MS / 60_000} minutes.`,
+      name: `Stop dictation recording, ${elapsed} elapsed`,
+    },
+    uploading: { text: "Transcribing…", title: "Transcribing dictation", name: "Transcribing dictation" },
+    error: { text: error?.label ?? label, title: error?.message ?? label, name: error?.message ?? label },
+  };
+  const { text, title, name } = copy[phase];
+  const canStop = phase === "starting" || phase === "recording";
+  const alert = phase === "recording" || phase === "error";
+  const icon =
+    phase === "starting" || phase === "uploading" ? (
+      <Spinner className="size-3.5" />
+    ) : phase === "recording" ? (
+      <Square className="size-3 fill-current" aria-hidden />
+    ) : phase === "error" ? (
+      <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+    ) : (
+      renderIcon(lucideIcon(payloadStr(entry, "icon")), "size-3.5 shrink-0")
+    );
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      disabled={!canStop && (phase === "uploading" || entry.payload.disabled === true || !supported)}
+      title={title}
+      aria-label={name}
+      aria-busy={phase === "starting" || phase === "uploading" || undefined}
+      aria-pressed={phase === "recording"}
+      data-testid="plugin-composer-action"
+      data-browser-action="voice-input"
+      data-voice-phase={phase}
+      className={`${COMPOSER_ACTION_CLASS} ${alert ? "text-status-error" : toneClasses(entryTone(entry))}`}
+    >
+      {icon}
+      <span className="max-w-32 truncate">{text}</span>
+    </button>
+  );
 }
 
 function ComposerActionButton({
@@ -229,7 +317,7 @@ function ComposerActionButton({
       aria-label={label}
       aria-busy={posting || undefined}
       data-testid="plugin-composer-action"
-      className={`inline-flex h-8 items-center justify-center gap-1 rounded-md border border-surface-700 bg-surface-800 px-2.5 text-[12px] md:text-meta ${toneClasses(entryTone(entry))} hover:bg-surface-700 disabled:cursor-not-allowed disabled:opacity-60 transition-colors duration-100`}
+      className={`${COMPOSER_ACTION_CLASS} ${toneClasses(entryTone(entry))}`}
     >
       {posting ? (
         <Spinner className="size-3.5" />

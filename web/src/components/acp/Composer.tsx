@@ -15,9 +15,11 @@ import { clearDraft } from "../../lib/acpDrafts";
 import type { ComposerField } from "./composerField";
 import type { AcpState, PromptAttachmentInput, PromptCapabilities, QueuedPrompt } from "../../lib/acpTypes";
 import { isImeComposing } from "../../lib/ime";
+import type { PluginUiEntry } from "../../lib/api";
 import { isIOS, isStandalone } from "../../lib/platform";
 import { sessionEntries } from "../../lib/pluginUi";
 import { usePluginUiEntries } from "../../lib/pluginUiContext";
+import { reportError } from "../../lib/toastBus";
 import { speechRecognitionSupported } from "../../lib/voiceSupport";
 import {
   clearPendingSwitchAgent,
@@ -25,7 +27,11 @@ import {
   subscribePendingSwitchAgent,
 } from "../../lib/switchAgentTrigger";
 import { PluginComposerActions, PluginComposerStatus } from "../plugin/PluginSlots";
-import { composerDraftOperation, type ComposerDraftOperation } from "../plugin/composerDraftOperation";
+import {
+  composerDraftOperation,
+  consumeBrowserVoiceAnchor,
+  type ComposerDraftOperation,
+} from "../plugin/composerDraftOperation";
 import {
   AttachmentChips,
   ModePicker,
@@ -608,8 +614,31 @@ function usePluginDraftOperations(
   taRef: React.RefObject<HTMLTextAreaElement | null>,
 ) {
   const apply = useCallback(
-    (operation: ComposerDraftOperation) => {
+    (operation: ComposerDraftOperation, entry: PluginUiEntry) => {
       const ta = taRef.current;
+      if (operation.kind === "replace-selection" && operation.captureId) {
+        const anchor = consumeBrowserVoiceAnchor(operation.captureId, {
+          pluginId: entry.plugin_id,
+          actionId: entry.id,
+          sessionId,
+        });
+        if (!anchor) return;
+        if (client.getState().text !== anchor.text) {
+          reportError("The dictation result was not inserted because the draft changed. Your newer edits were kept.");
+          return;
+        }
+        const { selectionStart, selectionEnd } = anchor;
+        client.setText(anchor.text.slice(0, selectionStart) + operation.text + anchor.text.slice(selectionEnd));
+        const caret = selectionStart + operation.text.length;
+        requestAnimationFrame(() => {
+          const el = taRef.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(caret, caret);
+          fitTextareaFallback(el);
+        });
+        return;
+      }
       if (operation.kind === "set-text") {
         client.setText(operation.text);
         if (!ta) return;
@@ -626,7 +655,7 @@ function usePluginDraftOperations(
         insertRawTextAtCaret(ta, operation.text, operation.kind === "replace-selection");
       }
     },
-    [client, taRef],
+    [client, sessionId, taRef],
   );
   const pluginUiEntries = usePluginUiEntries();
   const entries = useMemo(
@@ -641,7 +670,7 @@ function usePluginDraftOperations(
       const key = `${entry.plugin_id}:${entry.id}:${draft.id}`;
       if (seenRef.current.has(key)) continue;
       seenRef.current.add(key);
-      apply(draft.operation);
+      apply(draft.operation, entry);
     }
   }, [apply, entries]);
 }

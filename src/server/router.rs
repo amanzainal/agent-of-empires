@@ -508,6 +508,14 @@ pub(super) fn build_router(state: Arc<AppState>) -> Router {
             post(api::invoke_plugin_action).layer(read_only.clone()),
         )
         .route(
+            "/api/plugins/{id}/browser-voice-input",
+            post(api::plugin_browser_voice_input)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    api::plugins::BROWSER_VOICE_BODY_LIMIT_BYTES,
+                ))
+                .layer(read_only.clone()),
+        )
+        .route(
             "/api/plugins/{id}/provider-calls/{name}",
             post(api::invoke_plugin_provider_call)
                 .layer(axum::extract::DefaultBodyLimit::max(

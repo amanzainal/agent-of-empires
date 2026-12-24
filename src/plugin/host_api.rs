@@ -24,6 +24,7 @@ pub(crate) const CAP_SESSION_READ: &str = "session.read";
 const CAP_SESSION_WRITE: &str = "session.write";
 pub(crate) const CAP_NOTIFICATIONS: &str = "notifications";
 const CAP_COMPOSER_WRITE: &str = "composer.write";
+pub(crate) const CAP_BROWSER_MICROPHONE: &str = "browser.microphone";
 const CAP_BROWSER_OPEN: &str = "browser_open";
 
 const STORAGE_MAX_KEYS: usize = 64;
@@ -1124,6 +1125,9 @@ fn ui_state_set(
     if slot == UiSlot::ComposerAction && payload.get("draft_operation").is_some() {
         ctx.require(CAP_COMPOSER_WRITE)?;
     }
+    if slot == UiSlot::ComposerAction && payload.get("browser_action").is_some() {
+        ctx.require(CAP_BROWSER_MICROPHONE)?;
+    }
     state
         .ui
         .set(
@@ -2187,6 +2191,39 @@ mod tests {
             "voice",
         );
         dispatch(&state, &c, "ui.state.set", &action(true)).unwrap();
+    }
+
+    #[test]
+    fn composer_browser_voice_action_requires_browser_microphone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = state(tmp.path());
+        let action = json!({
+            "slot": "composer-action",
+            "id": "voice",
+            "session_id": "s1",
+            "payload": {
+                "label": "Voice",
+                "method": "voice.start",
+                "browser_action": {"kind": "voice-input"}
+            }
+        });
+
+        let c = ui_ctx(
+            &state,
+            &[CAP_WORKER, CAP_COMPOSER_WRITE],
+            UiSlot::ComposerAction,
+            "voice",
+        );
+        let err = dispatch(&state, &c, "ui.state.set", &action).unwrap_err();
+        assert_eq!(err.code, codes::FORBIDDEN);
+
+        let c = ui_ctx(
+            &state,
+            &[CAP_WORKER, CAP_BROWSER_MICROPHONE],
+            UiSlot::ComposerAction,
+            "voice",
+        );
+        dispatch(&state, &c, "ui.state.set", &action).unwrap();
     }
 
     /// Install an approved plugin that declares session-id capture for `tool`.

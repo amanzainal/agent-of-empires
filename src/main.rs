@@ -25,6 +25,13 @@ fn seed_cityhall_env(cli: &Cli) {
     }
 }
 
+fn claim_voice_input_key(cli: &Cli) {
+    if matches!(cli.command, Some(Commands::Serve(ref args)) if args.daemon_child || args.foreground)
+    {
+        agent_of_empires::plugin::host::claim_voice_input_key();
+    }
+}
+
 /// Hot-path, app-data-free and log-reading commands never open the log file
 /// on their own; `AOE_LOG_LEVEL` still can.
 fn skips_cli_sink(cli: &Cli) -> bool {
@@ -122,6 +129,7 @@ fn main() -> Result<()> {
     }
     agent_of_empires::cli::daemon_start::set_autostart_disabled(cli.no_autostart);
     seed_cityhall_env(&cli);
+    claim_voice_input_key(&cli);
     tokio::runtime::Runtime::new()?.block_on(run_cli(cli, read_source))
 }
 

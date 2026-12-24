@@ -18,7 +18,9 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, Mutex, Semaphore};
 
-use crate::plugin::host_api::{dispatch, HostApiState, PluginRpcContext, CAP_SESSION_READ};
+use crate::plugin::host_api::{
+    dispatch, HostApiState, PluginRpcContext, CAP_BROWSER_MICROPHONE, CAP_SESSION_READ,
+};
 use crate::plugin::launch::{resolve_launch, OsLaunchResolver};
 use crate::plugin::protocol::{self, codes, RpcResponse};
 use crate::plugin::registry::PluginRegistry;
@@ -31,6 +33,16 @@ use crate::plugin::worker_requests::{
 use crate::process::worker;
 use crate::session::lifecycle::LifecycleChange;
 use crate::session::status_change::StatusChange;
+
+const VOICE_INPUT_KEY_ENV: &str = "AOE_VOICE_INPUT_API_KEY";
+static VOICE_INPUT_KEY: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
+
+pub fn claim_voice_input_key() {
+    if let Some(key) = std::env::var_os(VOICE_INPUT_KEY_ENV) {
+        std::env::remove_var(VOICE_INPUT_KEY_ENV);
+        let _ = VOICE_INPUT_KEY.set(key);
+    }
+}
 
 const EVENT_RETENTION_PER_TOPIC: usize = 10_000;
 const MAX_WORKERS: usize = 32;
@@ -1095,6 +1107,9 @@ impl PluginHost {
             .stderr(Stdio::from(log))
             .kill_on_drop(true);
         cmd.envs(node_env);
+        if granted.iter().any(|c| c == CAP_BROWSER_MICROPHONE) {
+            cmd.envs(VOICE_INPUT_KEY.get().map(|key| (VOICE_INPUT_KEY_ENV, key)));
+        }
         for (k, v) in &prepared.env {
             cmd.env(k, v);
         }

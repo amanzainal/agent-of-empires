@@ -13,6 +13,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -22,6 +24,7 @@ use crate::daemon::{
     PluginJobResponse, PluginJobStatus, StartInstallBody,
 };
 use crate::plugin;
+use crate::plugin::host_api::CAP_BROWSER_MICROPHONE;
 use crate::plugin::install::OperationLog;
 use crate::plugin::worker_requests::{WorkerRef, WorkerRequestError};
 use crate::server::auth::{handler_elevated, AuthenticatedBrowserSession};
@@ -29,6 +32,10 @@ use crate::server::principal::{authorize, Capability, Principal};
 
 const CAP_COMPOSER_READ: &str = "composer.read";
 const CAP_SESSION_READ: &str = "session.read";
+pub const BROWSER_VOICE_BODY_LIMIT_BYTES: usize = 12 * 1024 * 1024;
+const MAX_BROWSER_VOICE_AUDIO_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BROWSER_VOICE_DURATION_MS: u64 = 120_000;
+const MAX_BROWSER_VOICE_ID_BYTES: usize = 128;
 
 /// Apply mutation restrictions before resolving the authenticated principal.
 pub(super) async fn mutation_gate(
@@ -871,6 +878,188 @@ pub async fn invoke_plugin_action(
             Json(json!({ "ok": true, "baseline_revision": baseline_revision })),
         )
             .into_response()
+    } else {
+        api_error(
+            StatusCode::NOT_FOUND,
+            "no_worker",
+            format!("No running worker for plugin {id}"),
+        )
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginBrowserVoiceInputBody {
+    pub method: String,
+    pub session_id: String,
+    pub capture_id: String,
+    pub audio: BrowserVoiceAudioUpload,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserVoiceAudioUpload {
+    pub mime_type: String,
+    pub duration_ms: u64,
+    pub data_base64: String,
+}
+
+impl PluginBrowserVoiceInputBody {
+    fn audio_len(&self) -> Result<usize, (StatusCode, &'static str, &'static str)> {
+        if !valid_token(&self.method, b"._-:/") {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "invalid_method",
+                "Browser voice input requires a valid worker method",
+            ));
+        }
+        if !valid_token(&self.capture_id, b"-_") {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "invalid_capture_id",
+                "Browser voice input requires a valid capture id",
+            ));
+        }
+        if !is_allowed_audio_content_type(&self.audio.mime_type) {
+            return Err((
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_audio_type",
+                "Unsupported browser voice input audio type",
+            ));
+        }
+        if !(1..=MAX_BROWSER_VOICE_DURATION_MS).contains(&self.audio.duration_ms) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "invalid_audio_duration",
+                "Browser voice input must last between 1 ms and 2 minutes",
+            ));
+        }
+        match BASE64_STANDARD.decode(&self.audio.data_base64) {
+            Ok(bytes) if bytes.is_empty() => Err((
+                StatusCode::BAD_REQUEST,
+                "empty_audio",
+                "Browser voice input audio is empty",
+            )),
+            Ok(bytes) if bytes.len() > MAX_BROWSER_VOICE_AUDIO_BYTES => Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "audio_too_large",
+                "Browser voice input audio exceeds 8 MiB",
+            )),
+            Ok(bytes) => Ok(bytes.len()),
+            Err(_) => Err((
+                StatusCode::BAD_REQUEST,
+                "invalid_audio",
+                "Browser voice input audio is not valid base64",
+            )),
+        }
+    }
+
+    fn into_worker_params(self, bytes: usize) -> serde_json::Value {
+        json!({
+            "session_id": self.session_id,
+            "browser": {
+                "action": "voice-input",
+                "capture_id": self.capture_id,
+                "audio": {
+                    "mime_type": self.audio.mime_type,
+                    "bytes": bytes,
+                    "duration_ms": self.audio.duration_ms,
+                    "data_base64": self.audio.data_base64,
+                }
+            }
+        })
+    }
+}
+
+fn valid_token(value: &str, punctuation: &[u8]) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_BROWSER_VOICE_ID_BYTES
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || punctuation.contains(&byte))
+}
+
+fn is_allowed_audio_content_type(content_type: &str) -> bool {
+    let printable = content_type
+        .bytes()
+        .all(|byte| byte.is_ascii_graphic() || byte == b' ');
+    let base = content_type.split(';').next().unwrap_or_default().trim();
+    printable
+        && content_type.len() <= MAX_BROWSER_VOICE_ID_BYTES
+        && matches!(
+            base.to_ascii_lowercase().as_str(),
+            "audio/webm"
+                | "audio/ogg"
+                | "audio/mpeg"
+                | "audio/mp3"
+                | "audio/mp4"
+                | "audio/wav"
+                | "audio/x-wav"
+                | "audio/wave"
+                | "audio/flac"
+        )
+}
+
+fn declares_active_browser_voice_action(
+    host: &plugin::host::PluginHost,
+    plugin_id: &str,
+    body: &PluginBrowserVoiceInputBody,
+) -> bool {
+    host.ui_snapshot().entries.iter().any(|entry| {
+        entry.plugin_id == plugin_id
+            && entry.slot == aoe_plugin_api::UiSlot::ComposerAction
+            && entry.session_id.as_deref() == Some(body.session_id.as_str())
+            && entry.payload["method"] == body.method.as_str()
+            && entry.payload["browser_action"]["kind"] == "voice-input"
+    })
+}
+
+pub async fn plugin_browser_voice_input(
+    State(state): State<std::sync::Arc<AppState>>,
+    Path(id): Path<String>,
+    principal: Option<axum::Extension<Principal>>,
+    body: Result<Json<PluginBrowserVoiceInputBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    if state.read_only {
+        return super::read_only_response();
+    }
+    if let Some(resp) = super::cityhall_block(&state) {
+        return resp;
+    }
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let audio_len = match body.audio_len() {
+        Ok(len) => len,
+        Err((status, code, message)) => return api_error(status, code, message),
+    };
+    let Some(host) = state.plugin_host.as_ref() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no_host",
+            "Plugin host is not running",
+        );
+    };
+    if !active_plugin_declares(&id, CAP_BROWSER_MICROPHONE) {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "capability_required",
+            format!("Plugin {id} is not allowed to use browser microphone capture"),
+        );
+    }
+    if !declares_active_browser_voice_action(host, &id, &body) {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "browser_action_required",
+            "No active browser voice action matches this plugin, session, and method",
+        );
+    }
+    let method = body.method.clone();
+    let mut params = body.into_worker_params(audio_len);
+    stamp_origin(&mut params, principal.as_ref().map(|p| &p.0));
+    if host.notify_worker(&id, &method, params).await {
+        (StatusCode::ACCEPTED, Json(json!({ "ok": true }))).into_response()
     } else {
         api_error(
             StatusCode::NOT_FOUND,
@@ -3293,6 +3482,167 @@ id = "voice"
         login.invalidate_session(&session).await;
         let resp = get(Some(cookie)).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "after logout");
+    }
+
+    fn browser_voice_body() -> PluginBrowserVoiceInputBody {
+        PluginBrowserVoiceInputBody {
+            method: "voice.transcribe".into(),
+            session_id: "session-1".into(),
+            capture_id: "capture-1".into(),
+            audio: BrowserVoiceAudioUpload {
+                mime_type: "audio/webm;codecs=opus".into(),
+                duration_ms: 500,
+                data_base64: "YWJj".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn browser_voice_validates_and_forwards_the_recording() {
+        type Break = fn(&mut PluginBrowserVoiceInputBody);
+        let cases: [(&str, Break); 7] = [
+            ("invalid_method", |b| b.method = "voice\nforged".into()),
+            ("invalid_capture_id", |b| b.capture_id = "a b".into()),
+            ("unsupported_audio_type", |b| {
+                b.audio.mime_type = "text/plain".into()
+            }),
+            ("invalid_audio_duration", |b| {
+                b.audio.duration_ms = MAX_BROWSER_VOICE_DURATION_MS + 1
+            }),
+            ("empty_audio", |b| b.audio.data_base64.clear()),
+            ("invalid_audio", |b| b.audio.data_base64 = "%%%".into()),
+            ("audio_too_large", |b| {
+                b.audio.data_base64 =
+                    BASE64_STANDARD.encode(vec![0; MAX_BROWSER_VOICE_AUDIO_BYTES + 1])
+            }),
+        ];
+        for (want, break_body) in cases {
+            let mut body = browser_voice_body();
+            break_body(&mut body);
+            assert_eq!(body.audio_len().unwrap_err().1, want);
+        }
+
+        let body = browser_voice_body();
+        let bytes = body.audio_len().unwrap();
+        assert_eq!(
+            body.into_worker_params(bytes),
+            json!({
+                "session_id": "session-1",
+                "browser": {
+                    "action": "voice-input",
+                    "capture_id": "capture-1",
+                    "audio": {
+                        "mime_type": "audio/webm;codecs=opus",
+                        "bytes": 3,
+                        "duration_ms": 500,
+                        "data_base64": "YWJj"
+                    }
+                }
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn browser_voice_route_enforces_its_local_body_limit() {
+        use tower::ServiceExt;
+        let state = crate::server::test_support::build_test_app_state_with_policy(
+            Vec::new(),
+            vec!["localhost".into()],
+            Vec::new(),
+            None,
+        );
+        let app = crate::server::test_support::build_router_for_test(state);
+        let mut body = browser_voice_body();
+        body.audio.data_base64 = "A".repeat(2 * 1024 * 1024);
+        let upload = serde_json::to_vec(&json!({
+            "method": body.method,
+            "session_id": body.session_id,
+            "capture_id": body.capture_id,
+            "audio": {
+                "mime_type": body.audio.mime_type,
+                "duration_ms": body.audio.duration_ms,
+                "data_base64": body.audio.data_base64,
+            },
+        }))
+        .unwrap();
+        for (body, want) in [
+            (upload, StatusCode::SERVICE_UNAVAILABLE),
+            (
+                vec![b'x'; BROWSER_VOICE_BODY_LIMIT_BYTES + 1],
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+        ] {
+            let mut request =
+                axum::http::Request::post("/api/plugins/dev.example.voice/browser-voice-input")
+                    .header("host", "localhost")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(body))
+                    .unwrap();
+            request.extensions_mut().insert(axum::extract::ConnectInfo(
+                std::net::SocketAddr::from(([127, 0, 0, 1], 45678)),
+            ));
+            assert_eq!(app.clone().oneshot(request).await.unwrap().status(), want);
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn browser_voice_requires_the_capability_then_an_active_action() {
+        let app_dir = AppDirEnvGuard::new();
+        let mut config = Config::default();
+        let plugins = [
+            ("dev.example.no-microphone", vec!["runtime.worker"]),
+            (
+                "dev.example.with-microphone",
+                vec!["runtime.worker", CAP_BROWSER_MICROPHONE],
+            ),
+        ];
+        for (id, caps) in &plugins {
+            config.plugins.insert(
+                id.to_string(),
+                PluginConfig {
+                    grant: Some(CapabilityGrant {
+                        manifest_hash: write_plugin_manifest(id, id, caps),
+                        capabilities: caps.iter().map(|cap| cap.to_string()).collect(),
+                        env_policy: None,
+                        granted_at: crate::time::Timestamp::now(),
+                    }),
+                    ..PluginConfig::default()
+                },
+            );
+        }
+        update_config(|current| *current = config).expect("save config");
+        crate::plugin::reload_registry();
+
+        let host = crate::plugin::host::PluginHost::new(
+            app_dir._temp.path(),
+            "default",
+            None,
+            std::sync::Arc::default(),
+        )
+        .expect("create plugin host");
+        let state =
+            crate::server::test_support::build_test_app_state_configured(Vec::new(), |state| {
+                state.plugin_host = Some(host);
+            });
+        for ((id, _), want) in plugins
+            .iter()
+            .zip(["capability_required", "browser_action_required"])
+        {
+            let response = plugin_browser_voice_input(
+                State(state.clone()),
+                Path(id.to_string()),
+                None,
+                Ok(Json(browser_voice_body())),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"], want);
+        }
     }
 
     #[test]

@@ -50,6 +50,7 @@ pub const KNOWN_CAPABILITIES: &[&str] = &[
     "clipboard.write",
     "notifications",
     "browser_open",
+    "browser.microphone",
     "composer.read",
     "composer.write",
     "acp.capabilities.read",

@@ -361,6 +361,7 @@ Capabilities gate plugin resource access and host interactions. They are prompte
 | `clipboard.write` | Writing the clipboard. |
 | `notifications` | Showing messages in the dashboard and the TUI with `ui.notify`, and sending them to the user's devices as [push notifications](#phone-notifications). |
 | `browser_open` | Opening a URL in the user's browser from a command `action`, the worker method [`ui.open_url`](#opening-a-url), or a page's [`openUrl`](#page-bridge) (on a host with schema 45 or newer). |
+| `browser.microphone` | Asking the dashboard to record microphone audio for a `composer-action` and send it to the worker. See [Voice input](#voice-input). |
 | `composer.read` | Reading a click-scoped snapshot of the active ACP composer draft from a `composer-action`. |
 | `composer.write` | Publishing a host-validated draft edit from a `composer-action` UI-state payload. |
 | `acp.capabilities.read` | Discovering available agents and their advertised models/modes via `acp.capabilities.get` (`api_version >= 9`). |
@@ -1383,6 +1384,50 @@ To mutate the draft, include a `draft_operation` in the pushed payload, which re
 ```
 
 `kind` is `insert-text`, `replace-selection`, or `set-text`. `id` must be stable and non-empty: the dashboard applies each operation id once, so a persistent UI-state entry cannot replay the edit on every poll.
+
+#### Voice input
+
+A `composer-action` can ask the dashboard to record the microphone. Add `browser_action`, which requires `browser.microphone`:
+
+```json
+{
+  "label": "Dictate",
+  "method": "dictation.transcribe",
+  "icon": "mic",
+  "browser_action": { "kind": "voice-input" }
+}
+```
+
+The first click starts a recording and the second one stops it. A recording stops by itself after 120 seconds and cannot exceed 8 MiB. The dashboard POSTs it to `/api/plugins/{id}/browser-voice-input`; the server checks the audio type (WebM, Ogg, MP3, MP4, WAV or FLAC), duration, base64 and decoded size, and that the action is live for that session, then notifies the worker:
+
+```json
+{
+  "session_id": "session-id",
+  "browser": {
+    "action": "voice-input",
+    "capture_id": "c8103b78-ef0e-4f07-a444-2e27c50b5a0f",
+    "audio": { "mime_type": "audio/webm;codecs=opus", "bytes": 12345, "duration_ms": 3400, "data_base64": "..." }
+  }
+}
+```
+
+The draft is never sent, so `composer.read` is not needed. To insert the text, return the `capture_id` in a `replace-selection` operation, which requires `composer.write`:
+
+```json
+{
+  "label": "Dictate",
+  "method": "dictation.transcribe",
+  "browser_action": { "kind": "voice-input" },
+  "draft_operation": {
+    "kind": "replace-selection",
+    "id": "transcript-1",
+    "text": "Hello from dictation.",
+    "capture_id": "c8103b78-ef0e-4f07-a444-2e27c50b5a0f"
+  }
+}
+```
+
+Only the browser that recorded holds the matching draft and selection, for up to 10 minutes and one use. It replaces that selection if the draft is unchanged; otherwise it keeps the draft and tells the user. Other browsers ignore the operation, but any authenticated client can read the transcript in the UI state.
 
 ## Status
 

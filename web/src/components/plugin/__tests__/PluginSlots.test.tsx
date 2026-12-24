@@ -265,6 +265,10 @@ describe("plugin slots", () => {
       { kind: "set-text", id: "op-2", text: "" },
       { id: "op-2", operation: { kind: "set-text", text: "" } },
     ],
+    [
+      { kind: "replace-selection", id: "op-3", text: "hi", capture_id: "capture-1" },
+      { id: "op-3", operation: { kind: "replace-selection", text: "hi", captureId: "capture-1" } },
+    ],
     [{ kind: "bad", id: "op-2", text: "hello" }, null],
   ])("composerDraftOperation parses %j", (draft_operation, expected) => {
     const entry: PluginUiEntry = { plugin_id: "a", slot: "composer-action", id: "d", payload: { draft_operation } };

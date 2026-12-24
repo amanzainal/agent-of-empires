@@ -7012,6 +7012,35 @@
       ]
     },
     {
+      "id": "plugins.browser-voice-input.unit",
+      "kind": "vitest",
+      "risk": "high",
+      "specs": [
+        "src/components/plugin/__tests__/PluginVoiceInput.test.tsx",
+        "src/components/acp/Composer.test.tsx",
+        "src/lib/api.browserVoice.test.ts"
+      ],
+      "components": [
+        "web/src/components/plugin/usePluginBrowserVoiceInput.ts",
+        "web/src/components/plugin/composerDraftOperation.ts",
+        "web/src/components/plugin/PluginSlots.tsx",
+        "web/src/components/acp/Composer.tsx",
+        "web/src/lib/api.ts"
+      ]
+    },
+    {
+      "id": "plugins.browser-voice-input",
+      "kind": "live-playwright",
+      "risk": "high",
+      "specs": ["tests/live/browser-voice-input.spec.ts"],
+      "components": [
+        "web/src/components/plugin/usePluginBrowserVoiceInput.ts",
+        "web/src/components/plugin/composerDraftOperation.ts",
+        "web/src/components/plugin/PluginSlots.tsx",
+        "web/src/components/acp/Composer.tsx"
+      ]
+    },
+    {
       "id": "projects.served-profile-registry.unit",
       "kind": "vitest",
       "risk": "high",

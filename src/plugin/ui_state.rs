@@ -224,26 +224,49 @@ struct ComposerActionPayload {
     #[serde(default)]
     disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    browser_action: Option<ComposerBrowserAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     draft_operation: Option<ComposerDraftOperation>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum ComposerBrowserAction {
+    VoiceInput {},
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum ComposerDraftOperation {
-    InsertText { id: String, text: String },
-    ReplaceSelection { id: String, text: String },
-    SetText { id: String, text: String },
+    InsertText {
+        id: String,
+        text: String,
+    },
+    ReplaceSelection {
+        id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_id: Option<String>,
+    },
+    SetText {
+        id: String,
+        text: String,
+    },
 }
 
 impl ComposerDraftOperation {
     fn valid(&self) -> bool {
-        match self {
+        let (id, text, capture_id) = match self {
             ComposerDraftOperation::InsertText { id, text }
-            | ComposerDraftOperation::ReplaceSelection { id, text }
-            | ComposerDraftOperation::SetText { id, text } => {
-                !id.is_empty() && id.len() <= 128 && text.len() <= MAX_COMPOSER_DRAFT_TEXT_BYTES
-            }
-        }
+            | ComposerDraftOperation::SetText { id, text } => (id, text, None),
+            ComposerDraftOperation::ReplaceSelection {
+                id,
+                text,
+                capture_id,
+            } => (id, text, capture_id.as_ref()),
+        };
+        let bounded = |id: &String| !id.is_empty() && id.len() <= 128;
+        bounded(id) && text.len() <= MAX_COMPOSER_DRAFT_TEXT_BYTES && capture_id.is_none_or(bounded)
     }
 }
 
@@ -754,7 +777,9 @@ fn validate_payload(slot: UiSlot, raw: &Value) -> Result<Value, String> {
                 .as_ref()
                 .is_some_and(|op| !op.valid())
             {
-                return Err("composer draft operation requires a bounded id and text".into());
+                return Err(
+                    "composer draft operation requires a bounded id, text, and capture id".into(),
+                );
             }
             serde_json::to_value(parsed).map_err(|e| e.to_string())
         }
@@ -1009,6 +1034,46 @@ mod tests {
                     "draft_operation": {"kind": "insert-text", "id": "op-1", "text": "hello"}
                 }),
                 true,
+            ),
+            (
+                "browser voice action accepted",
+                UiSlot::ComposerAction,
+                Some("s1"),
+                json!({
+                    "label": "Voice",
+                    "method": "voice.start",
+                    "browser_action": {"kind": "voice-input"}
+                }),
+                true,
+            ),
+            (
+                "browser action with unknown fields rejected",
+                UiSlot::ComposerAction,
+                Some("s1"),
+                json!({
+                    "label": "Voice",
+                    "method": "voice.start",
+                    "browser_action": {"kind": "voice-input", "extra": true}
+                }),
+                false,
+            ),
+            (
+                "replace-selection draft may name its capture",
+                UiSlot::ComposerAction,
+                Some("s1"),
+                composer(json!({
+                    "kind": "replace-selection", "id": "op-3", "text": "hi", "capture_id": "capture-1"
+                })),
+                true,
+            ),
+            (
+                "an empty capture id rejected",
+                UiSlot::ComposerAction,
+                Some("s1"),
+                composer(json!({
+                    "kind": "replace-selection", "id": "op-3", "text": "hi", "capture_id": ""
+                })),
+                false,
             ),
             (
                 "set-text draft may be empty",

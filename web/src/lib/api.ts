@@ -1460,6 +1460,56 @@ export async function invokePluginAction(
   }
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export const BROWSER_VOICE_MAX_DURATION_MS = 120_000;
+export const BROWSER_VOICE_MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+
+export type PluginBrowserVoiceInputResult = { kind: "ok" } | { kind: "error"; message: string };
+
+export async function invokePluginBrowserVoiceInput(
+  pluginId: string,
+  method: string,
+  sessionId: string,
+  captureId: string,
+  audio: Blob,
+  durationMs: number,
+  signal?: AbortSignal,
+): Promise<PluginBrowserVoiceInputResult> {
+  if (audio.size === 0) return { kind: "error", message: "No microphone audio was captured." };
+  if (audio.size > BROWSER_VOICE_MAX_AUDIO_BYTES) {
+    return { kind: "error", message: "The recording exceeded the 8 MiB limit. Try a shorter dictation." };
+  }
+  try {
+    const dataBase64 = bytesToBase64(new Uint8Array(await audio.arrayBuffer()));
+    const reply = await send(`/api/plugins/${encodeURIComponent(pluginId)}/browser-voice-input`, {
+      ...jsonInit("POST", {
+        method,
+        session_id: sessionId,
+        capture_id: captureId,
+        audio: {
+          mime_type: audio.type || "audio/webm",
+          duration_ms: Math.ceil(durationMs),
+          data_base64: dataBase64,
+        },
+      }),
+      signal,
+    });
+    if (reply.ok) return { kind: "ok" };
+    const message = stringField(reply.payload, "message") ?? `Dictation upload failed (HTTP ${reply.status}).`;
+    return { kind: "error", message };
+  } catch {
+    return { kind: "error", message: "Network error while sending the recording." };
+  }
+}
+
 /** A declared call may run for 60 s; the rest is for moving up to 16 MiB each way. */
 const PLUGIN_WORKER_CALL_TIMEOUT_MS = 180_000;
 

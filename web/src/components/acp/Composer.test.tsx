@@ -12,6 +12,8 @@ import { requestComposerPrefill } from "../../lib/composerPrefill";
 import type { PluginUiEntry } from "../../lib/api";
 import type { PromptAttachmentInput, QueuedPrompt } from "../../lib/acpTypes";
 import { buildSkillIndex, type SkillIndex } from "../../lib/skillProvenance";
+import { toastBus, type ToastApi } from "../../lib/toastBus";
+import { registerBrowserVoiceAnchor } from "../plugin/composerDraftOperation";
 import type { ComposerField } from "./composerField";
 import { Composer } from "./Composer";
 
@@ -252,6 +254,45 @@ describe("toolbar and send", () => {
     entriesRef.current = [entry({ kind: "insert-text", id: "op-2", text: " world" })];
     rerender(<Harness />);
     await waitFor(() => expect(textarea().value).toBe("hello world"));
+  });
+
+  it.each([
+    { name: "inserts at the captured selection", anchor: "hello world", value: "hello AoE", conflict: false },
+    { name: "keeps newer edits", anchor: "hello", value: "hello world", conflict: true },
+    { name: "ignores a capture another browser owns", anchor: null, value: "hello world", conflict: false },
+  ])("a captured dictation $name", async ({ anchor, value, conflict }) => {
+    const error = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", (run: () => void) => window.setTimeout(run, 0));
+    toastBus.handler = { error } as unknown as ToastApi;
+    const { textarea, rerender } = mount();
+    fireEvent.change(textarea(), { target: { value: "hello world" } });
+    await flush();
+    if (anchor) {
+      registerBrowserVoiceAnchor(
+        "capture-1",
+        { pluginId: "acme.voice", actionId: "dictate", sessionId: "sess" },
+        { text: anchor, selectionStart: 6, selectionEnd: 11 },
+      );
+    }
+    entriesRef.current = [
+      {
+        plugin_id: "acme.voice",
+        slot: "composer-action",
+        id: "dictate",
+        session_id: "sess",
+        payload: {
+          label: "Voice",
+          method: "voice.start",
+          draft_operation: { kind: "replace-selection", id: "op-voice", text: "AoE", capture_id: "capture-1" },
+        },
+      },
+    ];
+    rerender(<Harness />);
+    await flush();
+    await waitFor(() => expect(textarea().value).toBe(value));
+    expect(error).toHaveBeenCalledTimes(conflict ? 1 : 0);
+    if (value === "hello AoE") await waitFor(() => expect(textarea().selectionStart).toBe(9));
+    toastBus.handler = null;
   });
 });
 
