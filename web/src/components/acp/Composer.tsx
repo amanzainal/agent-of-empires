@@ -5,7 +5,7 @@ import { ComposerPrimitive } from "@assistant-ui/react";
 import { BUTTON_INLINE, MENU } from "../../lib/surfaces";
 import { unstable_defaultDirectiveFormatter as defaultDirectiveFormatter } from "@assistant-ui/core";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from "react";
-import { AtSign, Mic, Paperclip, Pencil, Slash } from "lucide-react";
+import { Pencil } from "lucide-react";
 
 import { useFocusTerminalTarget } from "../../hooks/useFocusTerminalTarget";
 import { useMobileKeyboard } from "../../hooks/useMobileKeyboard";
@@ -33,13 +33,13 @@ import {
   type ComposerDraftOperation,
 } from "../plugin/composerDraftOperation";
 import {
+  AddMenu,
   AttachmentChips,
   ModePicker,
   PopoverItems,
   QueueSendButton,
   SendButton,
   StopButton,
-  ToolbarButton,
   AuthStatusHint,
   UsageHint,
 } from "./ComposerControls";
@@ -130,6 +130,7 @@ interface Props {
   onOpenVoice?: () => void;
 }
 
+const DOUBLE_CLICK_MS = 400;
 const POPOVER_CLASS = `absolute bottom-full left-0 right-0 mb-2 z-30 overflow-hidden ${MENU} !py-0`;
 
 export function Composer(props: Props) {
@@ -161,8 +162,8 @@ export function Composer(props: Props) {
   };
   // The strip above the field says why Send is off while a Clear stays unconfirmed or settles over a recalled message.
   const offForClear = clearUnconfirmed || (clearing && !!recall.recallInfo);
-  const canSend =
-    !props.blockedReason && !offForClear && (composerText.trim().length > 0 || attachments.supported.length > 0);
+  const hasContent = composerText.trim().length > 0 || attachments.supported.length > 0;
+  const canSend = !props.blockedReason && !offForClear && hasContent;
   // Send's name says what it will do, and the field keeps the line as its description. A save of a recalled queued
   // message needs no line: the strip above the field says Enter saves.
   // While a Clear settles, submitting keeps a recalled message as it is, so Send saves nothing.
@@ -178,6 +179,7 @@ export function Composer(props: Props) {
   const sendLabel = props.blockedReason ?? sendReason ?? (props.serverDown || offForClear ? "Send message" : null);
   const provider = useProviderSwitch(sessionId, props.currentAgent, props.currentProvider);
 
+  const sentAt = useRef(0);
   const submitComposer = useCallback(() => {
     if (props.blockedReason || clearUnconfirmed) return;
     const cur = recall.recallRef.current;
@@ -315,6 +317,14 @@ export function Composer(props: Props) {
     submitComposer();
   };
 
+  const focusField = () => {
+    if (!isMobile) taRef.current?.focus({ preventScroll: true });
+  };
+  const sendOnClick = () => {
+    sentAt.current = Date.now();
+    submitComposer();
+  };
+
   const wrapperLayout = composerWrapperLayout({ keyboardOpen, accessoryBarPx: iosPwa ? IOS_ACCESSORY_BAR_PX : 0 });
   return (
     <div className={wrapperLayout.className} style={wrapperLayout.style}>
@@ -339,9 +349,8 @@ export function Composer(props: Props) {
               submitComposer();
             }}
             className={[
-              "group relative flex flex-col gap-2 rounded-xl border border-surface-700 bg-surface-850",
-              "shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]",
-              "transition-colors duration-150",
+              "group @container/composer relative flex flex-col gap-1 rounded-xl border border-surface-700 bg-surface-850",
+              "transition-colors duration-150 focus-within:border-surface-600",
             ].join(" ")}
           >
             {recall.recallInfo && (
@@ -375,7 +384,7 @@ export function Composer(props: Props) {
             <ComposerPrimitive.Input
               asChild
               ref={taRef}
-              rows={2}
+              rows={1}
               // Touch-primary Enter inserts a newline; sending is the Send button's job.
               unstable_insertNewlineOnTouchEnter
               // Cancel stays behind the Stop button; a stray Escape must not abort a turn.
@@ -386,9 +395,9 @@ export function Composer(props: Props) {
                 props.blockedReason ??
                 (turnActive
                   ? connected && promptCapabilities?.steering
-                    ? "Add to the current turn… (the agent picks it up mid-work)"
-                    : "Queue a follow-up… (sent when current turn ends)"
-                  : "Send a message…  Type @ for files, / for commands")
+                    ? "Add to the current turn…"
+                    : "Queue a follow-up…"
+                  : "Send a message…")
               }
               onInput={(e) => fitTextareaFallback(e.currentTarget)}
               onFocus={() => {
@@ -429,8 +438,8 @@ export function Composer(props: Props) {
               }}
               autoFocus={!isMobile}
               className={[
-                "field-sizing-content min-h-[56px] max-h-[200px] resize-none bg-transparent",
-                "px-4 pt-3 pb-1 text-sm leading-6 text-text-primary",
+                "field-sizing-content min-h-[44px] max-h-[200px] resize-none bg-transparent",
+                "px-4 pt-3.5 pb-1 text-sm leading-6 text-text-primary",
                 "placeholder:text-text-dim focus:outline-none",
               ].join(" ")}
             >
@@ -460,66 +469,57 @@ export function Composer(props: Props) {
               </div>
             )}
 
-            {/* The left cluster wraps rather than scrolls, which would clip the upward model dropdown. */}
-            <div
-              data-testid="composer-footer"
-              className="flex flex-wrap items-end gap-x-2 gap-y-1 border-t border-surface-800/60 px-2 pb-2 pt-1.5"
-            >
-              <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-x-1 gap-y-1">
-                <ToolbarButton
-                  icon={<AtSign className="h-3.5 w-3.5" />}
-                  label="Add file context (@)"
-                  hint="@"
-                  onClick={() => insertAtCaret(taRef, "@")}
-                />
-                <ToolbarButton
-                  icon={<Slash className="h-3.5 w-3.5" />}
-                  label="Slash command (/)"
-                  hint="/"
-                  onClick={() => insertAtCaret(taRef, "/")}
-                />
-                <ToolbarButton
-                  icon={<Paperclip className="h-3.5 w-3.5" />}
-                  label={
-                    attachments.enabled
-                      ? "Attach files (image / audio / resource)"
-                      : promptCapabilities
-                        ? "This agent does not accept attachments"
-                        : "Waiting for agent capabilities…"
-                  }
-                  disabled={!attachments.enabled}
-                  onClick={() => fileInputRef.current?.click()}
-                />
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept={acceptForCaps(promptCapabilities)}
-                  className="hidden"
-                  onChange={(e) => {
-                    const picked = e.target.files;
-                    if (picked && picked.length > 0) addFiles(picked);
-                    // Reset so re-picking the same file fires onChange.
-                    e.target.value = "";
-                  }}
-                />
-                {props.onOpenVoice && speechRecognitionSupported() && (
-                  <ToolbarButton
-                    icon={<Mic className="h-3.5 w-3.5" />}
-                    label="Voice mode"
-                    onClick={props.onOpenVoice}
-                  />
-                )}
-                <span className="mx-1 h-4 w-px bg-surface-700" aria-hidden />
-                <ModePicker
-                  sessionId={sessionId}
-                  availableModes={props.availableModes}
-                  currentModeId={props.currentModeId}
-                  legacyMode={props.legacyMode}
-                  configOptions={props.configOptions}
-                  pendingConfigOption={props.pendingConfigOption}
-                  setConfigOption={props.setConfigOption}
-                />
+            {props.authStatus?.kind === "none" && (
+              <div className="px-3">
+                <AuthStatusHint authStatus={props.authStatus} signIn={props.signIn} />
+              </div>
+            )}
+
+            <PluginComposerStatus sessionId={sessionId} />
+            <div data-testid="composer-footer" className="flex flex-wrap items-center px-2 pb-2 @lg/composer:gap-1">
+              <AddMenu
+                attachUnavailable={
+                  attachments.enabled
+                    ? null
+                    : promptCapabilities
+                      ? "Not supported by this agent"
+                      : "Waiting for the agent…"
+                }
+                onAttach={() => fileInputRef.current?.click()}
+                onMention={() => insertAtCaret(taRef, "@")}
+                onCommand={() => insertAtCaret(taRef, "/")}
+                onOpenVoice={speechRecognitionSupported() ? props.onOpenVoice : undefined}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept={acceptForCaps(promptCapabilities)}
+                className="hidden"
+                onChange={(e) => {
+                  const picked = e.target.files;
+                  if (picked && picked.length > 0) addFiles(picked);
+                  // Reset so re-picking the same file fires onChange.
+                  e.target.value = "";
+                }}
+              />
+              <ModePicker
+                sessionId={sessionId}
+                availableModes={props.availableModes}
+                currentModeId={props.currentModeId}
+                legacyMode={props.legacyMode}
+                configOptions={props.configOptions}
+                pendingConfigOption={props.pendingConfigOption}
+                setConfigOption={props.setConfigOption}
+                onPicked={focusField}
+              />
+              <div
+                data-testid="composer-trailing"
+                className="flex min-w-16 flex-1 basis-0 items-center justify-end @lg/composer:gap-1"
+              >
+                <span className={turnActive && hasContent ? "hidden @lg/composer:inline" : "contents"}>
+                  <UsageHint usage={props.sessionUsage} />
+                </span>
                 <SessionConfigControls
                   configOptions={props.configOptions}
                   pendingConfigOption={props.pendingConfigOption}
@@ -527,35 +527,30 @@ export function Composer(props: Props) {
                   provider={provider.current}
                   providerPending={provider.pending}
                   onSetProvider={provider.set}
-                  providerLockedReason={turnActive ? "Switch providers once the turn finishes" : null}
+                  providerLockedReason={turnActive ? "Available after this turn" : null}
                   modelDefault={props.modelDefault}
+                  authStatus={props.authStatus?.kind === "none" ? null : props.authStatus}
+                  onPicked={focusField}
                 />
-                <AuthStatusHint authStatus={props.authStatus} signIn={props.signIn} />
-                {/* Last in the wrapping cluster: on a narrow footer it takes its own row instead of pushing Stop and Send off screen. */}
-                <div
-                  data-testid="composer-trailing"
-                  className="ml-auto flex min-w-0 max-w-full items-center gap-2 pl-2 empty:hidden"
-                >
-                  <PluginComposerStatus sessionId={sessionId} />
-                  <UsageHint usage={props.sessionUsage} />
-                </div>
               </div>
 
-              <div data-testid="composer-actions" className="ml-auto flex shrink-0 items-center gap-2">
+              <div data-testid="composer-actions" className="ml-auto flex shrink-0 items-center gap-1">
                 <PluginComposerActions sessionId={sessionId} getSnapshot={() => pluginSnapshot(client, taRef)} />
                 {turnActive ? (
                   <>
-                    <StopButton />
-                    <QueueSendButton
-                      connected={connected}
-                      waitingFor={props.waitingFor}
-                      connecting={props.connecting}
-                      steering={!!promptCapabilities?.steering}
-                      disabled={!canSend}
-                      title={sendTitle}
-                      label={sendLabel}
-                      onSend={submitComposer}
-                    />
+                    <StopButton justSent={() => Date.now() - sentAt.current < DOUBLE_CLICK_MS} />
+                    {hasContent && (
+                      <QueueSendButton
+                        connected={connected}
+                        waitingFor={props.waitingFor}
+                        connecting={props.connecting}
+                        steering={!!promptCapabilities?.steering}
+                        disabled={!canSend}
+                        title={sendTitle}
+                        label={sendLabel}
+                        onSend={sendOnClick}
+                      />
+                    )}
                   </>
                 ) : (
                   <SendButton
@@ -565,7 +560,7 @@ export function Composer(props: Props) {
                     disabled={!canSend}
                     title={sendTitle}
                     label={sendLabel}
-                    onSend={submitComposer}
+                    onSend={sendOnClick}
                   />
                 )}
               </div>

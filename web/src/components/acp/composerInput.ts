@@ -54,7 +54,7 @@ export function decideBeforeInputAction(
 export const IOS_ACCESSORY_BAR_PX = 44;
 
 /** A sticky, solid box at the bottom edge, from which iOS 26 tints the home indicator area instead of blurring it. */
-const EDGE_BAR = "sticky bottom-0 border-t border-surface-800 bg-surface-900";
+const EDGE_BAR = "sticky bottom-0 border-t border-surface-800 bg-surface-900 has-aria-expanded:z-30";
 
 export function composerWrapperLayout(opts: { keyboardOpen: boolean; accessoryBarPx?: number }): {
   className: string;

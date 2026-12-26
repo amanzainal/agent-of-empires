@@ -86,15 +86,15 @@ Tapping anywhere in the transcript focuses the composer and raises the soft keyb
 
 ### Attachments
 
-The web composer sends attachments alongside the prompt when the active agent advertises support: the paperclip button, Cmd/Ctrl+V to paste an image, or drag and drop. Staged attachments show as removable chips, images with a thumbnail, and a prompt can be attachment-only.
+The web composer sends attachments alongside the prompt when the active agent advertises support: **Attach files** in the **+** menu, Cmd/Ctrl+V to paste an image, or drag and drop. Staged attachments show as removable chips, images with a thumbnail, and a prompt can be attachment-only.
 
-The paperclip is disabled with a tooltip when the agent accepts no attachments, and the picker offers only the kinds it does accept. `claude-agent-acp` advertises images and embedded resources; others vary. The server re-checks the capability and enforces size, count, and MIME limits, so an unsupported attachment comes back as an error rather than reaching the agent.
+**Attach files** is disabled, with the reason under it, when the agent accepts no attachments, and the picker offers only the kinds it does accept. `claude-agent-acp` advertises images and embedded resources; others vary. The server re-checks the capability and enforces size, count, and MIME limits, so an unsupported attachment comes back as an error rather than reaching the agent.
 
 Attachments persist with the transcript and queue alongside the prompt text, so sending one mid-turn parks the whole message until the session resumes. Audio and embedded resources are stored and sent but render as a labelled chip.
 
 ### Voice mode
 
-The microphone in the web composer opens a hands-free loop for a structured session: **listen**, **send**, **wait**, then **speak** the reply and listen again. It uses the browser's Web Speech API, so it needs a browser that provides speech recognition (Chrome and Safari do) and a microphone permission for the dashboard's origin. A browser without that API shows no microphone in the composer (Firefox does not provide it).
+**Voice mode** in the web composer's **+** menu opens a hands-free loop for a structured session: **listen**, **send**, **wait**, then **speak** the reply and listen again. It uses the browser's Web Speech API, so it needs a browser that provides speech recognition (Chrome and Safari do) and a microphone permission for the dashboard's origin. A browser without that API has no **Voice mode** in the menu (Firefox does not provide it).
 
 There is no confirm step by default: say what you need, and the command is sent once you stop speaking. Recognition finalizes a phrase at every pause, so the panel waits about a second and a half of silence before sending, which keeps a mid-sentence breath from splitting the command in two. The wait only starts once the words on screen are all final: while the engine is still revising the end of the phrase, nothing is sent, and a phrase the engine never finalizes is offered for review rather than sent as its first half. Clear **Send when I pause** in the panel to review each command first with **Send** or **Say again** instead; the choice is remembered in the browser. While the turn runs the panel says it is waiting; when the agent goes idle it reads the reply aloud and returns to listening, so you can keep the conversation going without touching the screen. **End** stops the loop and **Close** dismisses the panel.
 

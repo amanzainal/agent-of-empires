@@ -159,23 +159,21 @@ describe("browser voice input", () => {
     microphone(() => Promise.reject(new DOMException("denied", "NotAllowedError")));
     render(view());
     fireEvent.click(button());
-    await waitFor(() => expect(button().textContent).toContain("Microphone blocked"));
-    expect(button().title).toContain("denied");
+    await waitFor(() => expect(button().title).toContain("denied"));
 
     microphone(async () => stream().media);
     uploadMock.mockResolvedValueOnce({ kind: "error", message: "Transcription service unavailable." });
     await record();
     fireEvent.click(button());
-    await waitFor(() => expect(button().textContent).toContain("Transcription failed"));
-    expect(button().title).toContain("service unavailable");
+    await waitFor(() => expect(button().title).toContain("service unavailable"));
     expect(consumeBrowserVoiceAnchor(captureId(), scope)).toBeNull();
   });
 
   it.each([
-    { name: "start throws", arrange: () => (MockMediaRecorder.startError = true), label: "Recording failed" },
-    { name: "stop throws", arrange: () => (MockMediaRecorder.stopError = true), label: "Recording failed" },
-    { name: "audio passes the cap", arrange: () => {}, label: "Recording too large", oversize: true },
-  ])("fails visibly and releases the microphone when $name", async ({ arrange, label, oversize }) => {
+    { name: "start throws", arrange: () => (MockMediaRecorder.startError = true), message: "could not start" },
+    { name: "stop throws", arrange: () => (MockMediaRecorder.stopError = true), message: "could not finish" },
+    { name: "audio passes the cap", arrange: () => {}, message: "8 MiB limit", oversize: true },
+  ])("fails visibly and releases the microphone when $name", async ({ arrange, message, oversize }) => {
     const { stop, media } = stream();
     microphone(async () => media);
     arrange();
@@ -187,7 +185,7 @@ describe("browser voice input", () => {
     } else if (phase() === "recording") {
       fireEvent.click(button());
     }
-    await waitFor(() => expect(button().textContent).toContain(label));
+    await waitFor(() => expect(button().title).toContain(message));
     expect(stop).toHaveBeenCalledTimes(1);
     expect(uploadMock).not.toHaveBeenCalled();
   });

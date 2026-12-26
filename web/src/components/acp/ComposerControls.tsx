@@ -1,19 +1,36 @@
-// Composer footer controls: toolbar, mode picker, usage hint, attachments, send/stop, popover list.
+// Composer footer controls: add menu, mode picker, context meter, attachments, send/stop, popover list.
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, type Ref } from "react";
 import { ComposerPrimitive, useAui } from "@assistant-ui/react";
-import { ChevronUp, Paperclip, ShieldCheck, Square, X } from "lucide-react";
+import {
+  ArrowUp,
+  AtSign,
+  AudioLines,
+  Check,
+  ChevronDown,
+  FastForward,
+  Hand,
+  Paperclip,
+  Pause,
+  Plus,
+  Slash,
+  Sparkles,
+  Square,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 
-import type { AcpState, PromptAttachmentInput } from "../../lib/acpTypes";
+import type { AcpState, ConfigOptionChoice, PromptAttachmentInput } from "../../lib/acpTypes";
 import { useAgentProfile } from "../../lib/agentProfileContext";
 import { resolveModeChannel } from "../../lib/modeChannel";
 import { badgeLabel, badgeTone, resolveSkillSource, type SkillIndex } from "../../lib/skillProvenance";
-import { MENU, MENU_HEADING, MENU_OPTION_ROW } from "../../lib/surfaces";
+import { COMPOSER_BUTTON, COMPOSER_ICON_BUTTON, MENU_HEADING, MENU_OPTION_ROW } from "../../lib/surfaces";
+import { DropdownMenu, MenuItem } from "../ContextMenu";
 import { ProvenanceBadge } from "../ProvenanceBadge";
 import { Tooltip } from "../Tooltip";
+import { useOutsideDismiss } from "../useOutsideDismiss";
 import { SignInButton, type SignInContext } from "./SignInPopover";
-
-/** A menu row with a second line of description, so its marker sits by the first line. */
+import { useComposerMenuLayout } from "./useComposerMenuLayout";
 
 /** Flat item list shared by the `@` and `/` popovers; `/` passes a skill index for provenance badges. */
 export function PopoverItems({ trigger, skillIndex }: { trigger: string; skillIndex?: SkillIndex }) {
@@ -60,7 +77,7 @@ export function AttachmentChips({
 }) {
   if (attachments.length === 0) return null;
   return (
-    <div className="flex flex-wrap gap-2 px-3 pt-1">
+    <div className="flex flex-wrap gap-2 px-3 py-1">
       {attachments.map((att, i) => (
         <div
           key={`${att.name ?? att.kind}-${i}`}
@@ -83,7 +100,7 @@ export function AttachmentChips({
             aria-label={`Remove ${att.name ?? "attachment"}`}
             title="Remove attachment"
             onClick={() => onRemove(i)}
-            className="rounded p-0.5 text-text-dim hover:bg-surface-700 hover:text-text-secondary"
+            className="relative rounded p-0.5 text-text-dim before:absolute before:-inset-3.5 hover:bg-surface-700 hover:text-text-secondary"
           >
             <X className="h-3 w-3" />
           </button>
@@ -93,36 +110,81 @@ export function AttachmentChips({
   );
 }
 
-export function ToolbarButton({
-  icon,
-  label,
-  hint,
-  disabled,
-  onClick,
+export function AddMenu({
+  attachUnavailable,
+  onAttach,
+  onMention,
+  onCommand,
+  onOpenVoice,
 }: {
-  icon: React.ReactNode;
-  label: string;
-  hint?: string;
-  disabled?: boolean;
-  onClick?: () => void;
+  attachUnavailable: string | null;
+  onAttach: () => void;
+  onMention: () => void;
+  onCommand: () => void;
+  onOpenVoice?: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const layout = useComposerMenuLayout(open, ref);
+  useOutsideDismiss(open, [ref], (e) => {
+    setOpen(false);
+    if (e.type === "keydown") triggerRef.current?.focus({ preventScroll: true });
+  });
+  const pick = (action: () => void) => {
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+    action();
+  };
   return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={[
-        "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] md:text-meta text-text-dim",
-        "hover:bg-surface-800 hover:text-text-secondary",
-        "disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-text-dim",
-        "transition-colors",
-      ].join(" ")}
-    >
-      {icon}
-      {hint && <span className="font-mono">{hint}</span>}
-    </button>
+    <div ref={ref} data-no-bare-shortcuts={open || undefined} className="relative shrink-0">
+      <button
+        ref={triggerRef}
+        type="button"
+        title="Add"
+        aria-label="Add to message"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={COMPOSER_ICON_BUTTON}
+      >
+        <Plus className="size-4.5" aria-hidden />
+      </button>
+      {open && (
+        <DropdownMenu
+          label="Add to message"
+          initialFocus="first"
+          className={`absolute left-0 z-30 w-60 ${layout.className}`}
+          style={layout.style}
+        >
+          <MenuItem
+            role="menuitem"
+            icon={<Paperclip />}
+            disabled={attachUnavailable !== null}
+            detail={attachUnavailable}
+            onClick={() => pick(onAttach)}
+          >
+            Attach files
+          </MenuItem>
+          <MenuItem role="menuitem" icon={<AtSign />} onClick={() => pick(onMention)}>
+            Mention a file
+          </MenuItem>
+          <MenuItem role="menuitem" icon={<Slash />} onClick={() => pick(onCommand)}>
+            Commands
+          </MenuItem>
+          {onOpenVoice && (
+            <MenuItem
+              role="menuitem"
+              icon={<AudioLines />}
+              detail="Hands-free conversation"
+              onClick={() => pick(onOpenVoice)}
+            >
+              Voice mode
+            </MenuItem>
+          )}
+        </DropdownMenu>
+      )}
+    </div>
   );
 }
 
@@ -139,13 +201,17 @@ async function postLegacyMode(sessionId: string, id: string): Promise<void> {
   }
 }
 
-/** Mode chips tinted by id so destructive modes stand out. */
-const MODE_TONES: [RegExp, string][] = [
-  [/bypass|yolo/i, "border-rose-700/50 bg-rose-950/30 text-rose-300 hover:border-rose-700"],
-  [/accept/i, "border-amber-700/50 bg-amber-950/30 text-amber-300 hover:border-amber-700"],
-  [/plan/i, "border-cyan-800/50 bg-cyan-950/30 text-cyan-300 hover:border-cyan-700"],
+/** Modes tinted by id so destructive modes stand out. */
+const UNRESTRICTED_LOOK = { tone: "text-status-error-text hover:text-status-error-text", Icon: FastForward };
+const WARNING_TONE = "text-status-warning-text hover:text-status-warning-text";
+const QUIET_TONE = "text-text-secondary hover:text-text-primary";
+const MODE_LOOKS: { match: RegExp; tone: string; Icon: LucideIcon }[] = [
+  { match: /bypass|yolo/i, ...UNRESTRICTED_LOOK },
+  { match: /accept|auto.?edit/i, tone: WARNING_TONE, Icon: FastForward },
+  { match: /auto/i, tone: WARNING_TONE, Icon: Sparkles },
+  { match: /plan/i, tone: QUIET_TONE, Icon: Pause },
+  { match: /default/i, tone: QUIET_TONE, Icon: Hand },
 ];
-const DEFAULT_MODE_TONE = "border-surface-700 bg-surface-800 text-text-secondary hover:border-surface-600";
 
 export function ModePicker({
   sessionId,
@@ -155,6 +221,7 @@ export function ModePicker({
   configOptions,
   pendingConfigOption,
   setConfigOption,
+  onPicked,
 }: {
   sessionId: string;
   availableModes: AcpState["availableModes"];
@@ -163,10 +230,13 @@ export function ModePicker({
   configOptions: AcpState["configOptions"];
   pendingConfigOption: AcpState["pendingConfigOption"];
   setConfigOption: (configId: string, value: string) => void | Promise<void>;
+  onPicked: () => void;
 }) {
   const profile = useAgentProfile();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const layout = useComposerMenuLayout(open, ref);
   // Each channel (config option, SessionModeState, claude fallback) pairs with its own write path.
   const channel = resolveModeChannel({
     configOptions,
@@ -177,87 +247,108 @@ export function ModePicker({
     allowLegacyFallback: profile.legacy_mode_fallback,
   });
 
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  useOutsideDismiss(open, [ref], (e) => {
+    setOpen(false);
+    if (e.type === "keydown") triggerRef.current?.focus({ preventScroll: true });
+  });
 
   if (!channel) return null;
   const current = channel.modes.find((m) => m.id === channel.activeId) ?? channel.modes[0]!;
-  const tone = MODE_TONES.find(([re]) => re.test(channel.activeId))?.[1] ?? DEFAULT_MODE_TONE;
+  const look =
+    channel.activeId === profile.yolo_mode_id
+      ? UNRESTRICTED_LOOK
+      : MODE_LOOKS.find(({ match }) => match.test(channel.activeId));
 
   const select = (id: string) => {
     setOpen(false);
+    onPicked();
     if (id === channel.activeId || id === channel.pendingId) return;
     if (channel.kind === "config") void setConfigOption(channel.configId, id);
     else void postLegacyMode(sessionId, id);
   };
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} data-no-bare-shortcuts={open || undefined} className="relative min-w-0">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         title={current.description || `Mode: ${current.name}`}
-        className={[
-          "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] md:text-meta font-medium",
-          "transition-colors",
-          tone,
-        ].join(" ")}
+        aria-label={`Mode: ${current.name}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={`${COMPOSER_BUTTON} max-w-full ${look?.tone ?? QUIET_TONE}`}
       >
-        <span>{current.name}</span>
-        <ChevronUp className="h-3 w-3 opacity-70" />
+        {look && <look.Icon className="size-4 shrink-0 @lg/composer:hidden" aria-hidden />}
+        <span className={look ? "hidden truncate @lg/composer:inline" : "truncate"}>{current.name}</span>
+        <ChevronDown className="hidden size-3.5 shrink-0 opacity-60 @lg/composer:block" aria-hidden />
       </button>
       {open && (
-        <div className={`absolute bottom-full left-0 z-30 mb-1 w-60 overflow-hidden ${MENU}`} role="menu">
+        <DropdownMenu
+          label={channel.label}
+          initialFocus="checked"
+          className={`absolute left-0 z-30 w-60 ${layout.className}`}
+          style={layout.style}
+        >
           <div className={MENU_HEADING}>{channel.label}</div>
           {channel.modes.map((opt) => {
             const isPending = opt.id === channel.pendingId;
             const isActive = opt.id === channel.activeId;
             return (
-              <button
+              <OptionRow
                 key={opt.id}
-                type="button"
-                role="menuitem"
-                disabled={isPending}
-                onClick={() => select(opt.id)}
-                className={`${MENU_OPTION_ROW} ${isActive ? "bg-surface-700/40" : ""}`}
-              >
-                <span
-                  className={[
-                    "mt-0.5 inline-block h-3 w-3 shrink-0 rounded-full border",
-                    isActive ? "border-brand-500 bg-brand-500" : "border-surface-700",
-                  ].join(" ")}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block font-medium text-text-primary">{opt.name}</span>
-                  {opt.description && <span className="block text-meta text-text-secondary">{opt.description}</span>}
-                </span>
-                {isPending && <span className="text-[11px] md:text-meta text-text-dim">…</span>}
-              </button>
+                role="menuitemradio"
+                choice={{ value: opt.id, name: opt.name, description: opt.description }}
+                isCurrent={isActive}
+                isPending={isPending}
+                onPick={() => select(opt.id)}
+              />
             );
           })}
-        </div>
+        </DropdownMenu>
       )}
     </div>
   );
 }
 
-function formatTokens(n: number): string {
-  if (n < 1_000) return String(n);
-  if (n < 1_000_000) return `${(n / 1_000).toFixed(n < 10_000 ? 1 : 0)}k`;
-  return `${(n / 1_000_000).toFixed(n < 10_000_000 ? 2 : 1)}M`;
+export function OptionRow({
+  ref,
+  role,
+  testId,
+  choice,
+  isCurrent,
+  isPending,
+  onPick,
+}: {
+  ref?: Ref<HTMLButtonElement>;
+  role?: "menuitem" | "menuitemradio";
+  testId?: string;
+  choice: ConfigOptionChoice;
+  isCurrent: boolean;
+  isPending: boolean;
+  onPick: (keyboard: boolean) => void;
+}) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role={role}
+      aria-checked={role === "menuitemradio" ? isCurrent : undefined}
+      aria-current={(role !== "menuitemradio" && isCurrent) || undefined}
+      tabIndex={role && !isCurrent ? -1 : undefined}
+      disabled={isPending}
+      onClick={(e) => onPick(e.detail === 0)}
+      data-testid={testId}
+      className={isCurrent ? MENU_OPTION_ROW.replace("text-text-secondary", "text-text-primary") : MENU_OPTION_ROW}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{choice.name}</span>
+        {choice.description && <span className="block text-meta text-text-secondary">{choice.description}</span>}
+      </span>
+      {isCurrent && !isPending && <Check className="mt-0.5 size-4 shrink-0" aria-hidden />}
+      {isPending && <span className="shrink-0 text-[11px] md:text-meta text-text-dim">…</span>}
+    </button>
+  );
 }
 
 function formatCost(amount: number, currency: string): string {
@@ -279,8 +370,7 @@ export function AuthStatusHint({ authStatus, signIn }: { authStatus: AcpState["a
   // Silence means "not reported", which is not the same as logged out.
   if (!authStatus) return null;
   const loggedOut = authStatus.kind === "none";
-  // Account details stay in the tooltip: this chip is on screen during every
-  // screen share and recording.
+  // Account details stay in the tooltip, out of screen shares and recordings.
   const details = [
     authStatus.detail,
     authStatus.account?.email,
@@ -301,51 +391,62 @@ export function AuthStatusHint({ authStatus, signIn }: { authStatus: AcpState["a
         className="inline-flex max-w-[12rem] items-center gap-1 truncate text-[11px] md:text-meta text-text-dim"
         aria-label={explanation}
       >
-        <ShieldCheck className="size-3 shrink-0 opacity-70" aria-hidden />
         <span className="truncate">{authStatus.label}</span>
       </span>
     </Tooltip>
   );
 }
 
+const RING_LENGTH = 2 * Math.PI * 6.5;
+
 export function UsageHint({ usage }: { usage: AcpState["sessionUsage"] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement | null>(null);
+  useOutsideDismiss(open, [ref], () => setOpen(false));
   if (!usage || usage.size <= 0) return null;
   const pct = Math.min(100, Math.round((usage.used / usage.size) * 100));
-  const tone = pct >= 90 ? "text-rose-400" : pct >= 75 ? "text-amber-400" : "text-text-subtle";
+  const tone = pct >= 90 ? "text-status-error-text" : pct >= 75 ? "text-status-warning-text" : "";
   const cost = usage.cost ? formatCost(usage.cost.amount, usage.cost.currency) : null;
   const explanation =
-    `Context window: ${usage.used.toLocaleString()} of ${usage.size.toLocaleString()} tokens used (${pct}%). ` +
-    `Color warns as the window fills.` +
-    (cost ? ` ${cost} is cumulative session spend since the last /clear or /compact.` : "");
+    `Context window: ${usage.used.toLocaleString()} of ${usage.size.toLocaleString()} tokens used (${pct}%).` +
+    (cost ? ` ${cost} spent since the last /clear or /compact.` : "");
   return (
     <span className="shrink-0">
-      <Tooltip text={explanation} multiline>
-        <span
+      <Tooltip text={explanation} multiline open={open}>
+        <button
+          ref={ref}
+          type="button"
           data-testid="composer-usage"
-          className={`inline-flex items-center gap-1 text-[11px] md:text-meta tabular-nums ${tone}`}
           aria-label={explanation}
+          onClick={() => setOpen((v) => !v)}
+          onPointerEnter={(e) => e.pointerType === "mouse" && setOpen(true)}
+          onPointerLeave={(e) => e.pointerType === "mouse" && setOpen(false)}
+          onFocus={(e) => e.currentTarget.matches(":focus-visible") && setOpen(true)}
+          onBlur={() => setOpen(false)}
+          className={COMPOSER_ICON_BUTTON}
         >
-          <span className="hidden sm:inline">
-            {formatTokens(usage.used)}/{formatTokens(usage.size)}
-          </span>
-          <span data-testid="composer-usage-pct">
-            <span className="hidden sm:inline">(</span>
-            {pct}%<span className="hidden sm:inline">)</span>
-          </span>
-          {cost ? <span data-testid="composer-usage-cost">· {cost}</span> : null}
-        </span>
+          <svg viewBox="0 0 16 16" className={`size-4 -rotate-90 ${tone}`} fill="none" strokeWidth="2" aria-hidden>
+            <circle cx="8" cy="8" r="6.5" stroke="currentColor" opacity="0.25" />
+            <circle
+              cx="8"
+              cy="8"
+              r="6.5"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeDasharray={`${(pct / 100) * RING_LENGTH} ${RING_LENGTH}`}
+            />
+          </svg>
+        </button>
       </Tooltip>
     </span>
   );
 }
 
-function sendButtonClass(disabled: boolean, extra = "") {
-  return [
-    `group/send ${extra}inline-flex items-center justify-center gap-1`,
-    "rounded-lg bg-brand-600 px-2.5 py-1.5 text-text-on-brand shadow-sm",
-    "transition-all duration-100",
-    disabled ? "cursor-not-allowed opacity-40" : "hover:bg-brand-hover active:scale-[0.98]",
-  ].join(" ");
+const ROUND_ACTION =
+  "inline-flex size-8 max-md:size-11 shrink-0 items-center justify-center rounded-lg transition-colors duration-100";
+
+function sendButtonClass(disabled: boolean) {
+  return `${ROUND_ACTION} bg-brand-600 text-text-on-brand ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer hover:bg-brand-hover"}`;
 }
 
 /** Remains clickable while disconnected so `sendPrompt` can queue the message. */
@@ -393,29 +494,22 @@ export function SendButton({
       disabled={disabled}
       className={sendButtonClass(disabled)}
     >
-      <PaperPlaneIcon />
+      <ArrowUp className="size-4.5" strokeWidth={2.25} aria-hidden />
     </button>
   );
 }
 
-export function StopButton() {
+export function StopButton({ justSent }: { justSent: () => boolean }) {
   const aui = useAui();
   return (
     <button
       type="button"
       aria-label="Stop"
       title="Stop the agent"
-      onClick={() => aui.thread.cancelRun()}
-      className={[
-        "inline-flex items-center justify-center gap-1.5",
-        "rounded-lg border border-surface-600 bg-surface-800",
-        "px-2.5 py-1.5 text-[12px] md:text-meta font-medium text-text-secondary",
-        "hover:border-rose-700/60 hover:bg-rose-950/30 hover:text-rose-300",
-        "active:scale-[0.98] transition-all duration-100",
-      ].join(" ")}
+      onClick={() => !justSent() && aui.thread.cancelRun()}
+      className={`${ROUND_ACTION} cursor-pointer bg-surface-700 text-text-primary hover:bg-surface-600`}
     >
-      <Square className="h-3.5 w-3.5 fill-current" strokeWidth={0} />
-      <span>Stop</span>
+      <Square className="size-3 fill-current" strokeWidth={0} aria-hidden />
     </button>
   );
 }
@@ -468,28 +562,9 @@ export function QueueSendButton({
       title={title}
       onClick={onSend}
       disabled={disabled}
-      className={sendButtonClass(disabled, "relative ")}
+      className={sendButtonClass(disabled)}
     >
-      <PaperPlaneIcon />
+      <ArrowUp className="size-4.5" strokeWidth={2.25} aria-hidden />
     </button>
-  );
-}
-
-function PaperPlaneIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="14"
-      height="14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M22 2 11 13" />
-      <path d="M22 2 15 22l-4-9-9-4 20-7Z" />
-    </svg>
   );
 }

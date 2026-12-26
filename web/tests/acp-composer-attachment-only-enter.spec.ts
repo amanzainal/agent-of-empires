@@ -18,7 +18,9 @@ test("Enter sends a staged image with no text on an idle session", async ({ page
 
   const composer = page.getByRole("textbox", { name: /Send a message/i });
   await expect(composer).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole("button", { name: /Attach files/ })).toBeEnabled();
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await expect(page.getByRole("menuitem", { name: "Attach files" })).toBeEnabled();
+  await page.keyboard.press("Escape");
   await page.locator('input[type="file"]').setInputFiles({
     name: "shot.png",
     mimeType: "image/png",

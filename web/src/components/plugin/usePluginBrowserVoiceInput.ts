@@ -15,11 +15,6 @@ import {
 
 export type BrowserVoicePhase = "idle" | "starting" | "recording" | "uploading" | "error";
 
-export interface BrowserVoiceError {
-  label: string;
-  message: string;
-}
-
 interface ActiveVoiceCapture {
   id: number;
   method: string;
@@ -51,24 +46,18 @@ function stopStream(stream: MediaStream): void {
   stream.getTracks().forEach((track) => track.stop());
 }
 
-function microphoneError(error: unknown): BrowserVoiceError {
+function microphoneError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : "";
   if (name === "NotAllowedError" || name === "SecurityError") {
-    return {
-      label: "Microphone blocked",
-      message: "Microphone access was denied. Allow microphone access in the browser, then try again.",
-    };
+    return "Microphone access was denied. Allow microphone access in the browser, then try again.";
   }
   if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-    return { label: "No microphone", message: "No microphone is available to this browser." };
+    return "No microphone is available to this browser.";
   }
   if (name === "NotReadableError" || name === "TrackStartError") {
-    return {
-      label: "Microphone busy",
-      message: "The microphone is already in use or could not be started.",
-    };
+    return "The microphone is already in use or could not be started.";
   }
-  return { label: "Recording failed", message: "The browser could not start microphone recording." };
+  return "The browser could not start microphone recording.";
 }
 
 export function formatBrowserVoiceElapsed(elapsedMs: number): string {
@@ -93,7 +82,7 @@ export function usePluginBrowserVoiceInput({
 }) {
   const [phase, setPhase] = useState<BrowserVoicePhase>("idle");
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [voiceError, setVoiceError] = useState<BrowserVoiceError | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const phaseRef = useRef<BrowserVoicePhase>("idle");
   const requestIdRef = useRef(0);
   const activeCaptureRef = useRef<ActiveVoiceCapture | null>(null);
@@ -124,21 +113,21 @@ export function usePluginBrowserVoiceInput({
   }, []);
 
   const showError = useCallback(
-    (error: BrowserVoiceError) => {
-      setVoiceError(error);
+    (message: string) => {
+      setVoiceError(message);
       setVoicePhase("error");
-      reportError(error.message);
+      reportError(message);
     },
     [setVoicePhase],
   );
 
   const failCapture = useCallback(
-    (captureId: number, error: BrowserVoiceError) => {
+    (captureId: number, message: string) => {
       const capture = activeCaptureRef.current;
       if (!capture || capture.id !== captureId) return;
       requestIdRef.current += 1;
       releaseCapture(capture, true);
-      showError(error);
+      showError(message);
     },
     [releaseCapture, showError],
   );
@@ -153,14 +142,11 @@ export function usePluginBrowserVoiceInput({
       const mimeType = capture.recorder.mimeType || capture.chunks[0]?.type || "audio/webm";
       const audio = new Blob(capture.chunks, { type: mimeType });
       if (audio.size === 0) {
-        showError({ label: "No audio captured", message: "No microphone audio was captured. Please try again." });
+        showError("No microphone audio was captured. Please try again.");
         return;
       }
       if (audio.size > BROWSER_VOICE_MAX_AUDIO_BYTES) {
-        showError({
-          label: "Recording too large",
-          message: "The recording exceeded the 8 MiB limit. Try a shorter dictation.",
-        });
+        showError("The recording exceeded the 8 MiB limit. Try a shorter dictation.");
         return;
       }
 
@@ -184,7 +170,7 @@ export function usePluginBrowserVoiceInput({
       if (requestIdRef.current !== capture.id || abort.signal.aborted) return;
       if (result.kind === "error") {
         removeBrowserVoiceAnchor(captureId);
-        showError({ label: "Transcription failed", message: result.message });
+        showError(result.message);
         return;
       }
       onAccepted();
@@ -207,10 +193,7 @@ export function usePluginBrowserVoiceInput({
       try {
         capture.recorder.stop();
       } catch {
-        failCapture(capture.id, {
-          label: "Recording failed",
-          message: "The browser could not finish the microphone recording.",
-        });
+        failCapture(capture.id, "The browser could not finish the microphone recording.");
       }
     },
     [failCapture, getSnapshot, setVoicePhase],
@@ -278,17 +261,11 @@ export function usePluginBrowserVoiceInput({
         capture.chunks.push(event.data);
         capture.bytes += event.data.size;
         if (capture.bytes > BROWSER_VOICE_MAX_AUDIO_BYTES) {
-          failCapture(capture.id, {
-            label: "Recording too large",
-            message: "The recording exceeded the 8 MiB limit. Try a shorter dictation.",
-          });
+          failCapture(capture.id, "The recording exceeded the 8 MiB limit. Try a shorter dictation.");
         }
       };
       recorder.onerror = () => {
-        failCapture(capture.id, {
-          label: "Recording failed",
-          message: "The browser reported a microphone recording error.",
-        });
+        failCapture(capture.id, "The browser reported a microphone recording error.");
       };
       recorder.onstop = () => {
         void finalizeCapture(capture);
@@ -296,10 +273,7 @@ export function usePluginBrowserVoiceInput({
       try {
         recorder.start(1000);
       } catch {
-        failCapture(capture.id, {
-          label: "Recording failed",
-          message: "The browser could not start microphone recording.",
-        });
+        failCapture(capture.id, "The browser could not start microphone recording.");
         return;
       }
       capture.intervalId = window.setInterval(() => {

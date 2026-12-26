@@ -81,7 +81,7 @@ Prime 0.10.0 does not advertise ACP `session/load`: reattachment preserves a liv
 
 ### Switching provider
 
-A Claude session can be moved between the direct API, Bedrock, and Vertex without losing its transcript, from the provider picker next to the model picker or with `aoe acp switch-provider <session> <api|bedrock|vertex>`.
+A Claude session can be moved between the direct API, Bedrock, and Vertex without losing its transcript, from **Provider** in the composer's model menu or with `aoe acp switch-provider <session> <api|bedrock|vertex>`.
 
 The pick only sets `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX`, and it outranks both the host environment and the `environment` list. Credentials are not provisioned by it: the target provider's own variables (`ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` for Vertex, the AWS credential chain for Bedrock) must already be present where `aoe serve` runs, or the next turn fails on authentication.
 

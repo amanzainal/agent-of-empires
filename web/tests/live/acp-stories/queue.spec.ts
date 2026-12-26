@@ -1,4 +1,4 @@
-// Follow-up queue: the first turn is held open so the composer offers Queue instead of Send.
+// Follow-up queue: the first turn is held open so the composer offers Queue once it holds text.
 
 import type { Page, Request } from "@playwright/test";
 import { test, expect, type ServeHandle, type ServeOptions } from "../../helpers/liveTest";
@@ -11,11 +11,12 @@ import {
   releaseTurn,
   script,
   startAcpSession,
+  stopButton,
   waitForReplayContains,
   waitForStructuredView,
 } from "../../helpers/acp";
 
-/** Start a held first turn and wait until the Queue button replaces Send. */
+/** Start a held first turn and wait until Stop replaces Send. */
 async function startHeldTurn(
   page: Page,
   spawnServe: (opts?: ServeOptions) => Promise<ServeHandle>,
@@ -33,9 +34,8 @@ async function startHeldTurn(
   await composer.fill("kick off");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(page.getByText("First turn.")).toBeVisible({ timeout: 10_000 });
-  // The Queue button renders only while the turn is active.
+  await expect(stopButton(page)).toBeVisible({ timeout: 5_000 });
   const queueBtn = page.getByRole("button", { name: /Queue follow-up message/i });
-  await expect(queueBtn).toBeVisible({ timeout: 5_000 });
   const queue = async (text: string) => {
     await composer.fill(text);
     await queueBtn.click();
@@ -147,7 +147,9 @@ test.describe("collapsed phone queue", () => {
 
     await openStructuredView(page, serve, sessionId);
     const bytes = Buffer.from("The later follow-up's attachment.");
-    await expect(page.getByRole("button", { name: "Attach files" })).toBeEnabled();
+    await page.getByRole("button", { name: "Add to message" }).click();
+    await expect(page.getByRole("menuitem", { name: "Attach files" })).toBeEnabled();
+    await page.keyboard.press("Escape");
     await page
       .locator('input[type="file"]')
       .setInputFiles({ name: "later.txt", mimeType: "text/plain", buffer: bytes });

@@ -45,7 +45,8 @@ test("a refused voice command reports the failure instead of waiting on the bann
   await composer.press("Enter");
   await expect(page.getByTestId("user-message-send-failure")).toHaveText("Error 500: the earlier refusal");
 
-  await page.getByRole("button", { name: "Voice mode" }).click();
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await page.getByRole("menuitem", { name: "Voice mode" }).click();
   const panel = page.getByTestId("voice-mode");
   // Review each command, so the spec decides when the refusal happens.
   await panel.getByTestId("voice-auto-send").uncheck();

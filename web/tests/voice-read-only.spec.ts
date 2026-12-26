@@ -1,4 +1,4 @@
-// A read-only daemon still draws the composer microphone (#6874). Opening the panel
+// A read-only daemon still offers Voice mode in the composer (#6874). Opening the panel
 // has to explain the refusal rather than listen or send.
 
 import { test, expect } from "./helpers/mockedTest";
@@ -37,7 +37,8 @@ test("a read-only server opens voice mode without listening or sending", async (
   const why = "This Daemon is read-only, so messages can't be sent.";
   await expect(page.getByRole("textbox", { name: why })).toBeDisabled();
 
-  await page.getByRole("button", { name: "Voice mode" }).click();
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await page.getByRole("menuitem", { name: "Voice mode" }).click();
   const panel = page.getByTestId("voice-mode");
   await expect(panel).toContainText("This dashboard is read-only, so it cannot send a command.");
   // Scoped to the action row: the header also has a "Close voice mode" button.

@@ -246,7 +246,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         ref={listRef}
         data-testid="toast-list"
-        className="fixed bottom-4 right-4 z-[80] flex flex-col gap-2 max-w-[92vw] sm:max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        className="fixed bottom-4 in-[body:has([data-session-composer])]:bottom-36 right-4 z-[80] flex flex-col gap-2 max-w-[92vw] sm:max-w-sm max-h-[calc(100dvh-10rem)] overflow-y-auto"
       >
         {toasts.map((t) => {
           const clickable = !!t.sessionId || !!t.href;
@@ -323,7 +323,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   e.stopPropagation();
                   dismiss(t.id);
                 }}
-                className="text-text-dim hover:text-text-secondary cursor-pointer"
+                className="relative text-text-dim before:absolute before:-inset-x-4.5 before:-inset-y-3 hover:text-text-secondary cursor-pointer"
                 aria-label="Dismiss"
               >
                 &times;

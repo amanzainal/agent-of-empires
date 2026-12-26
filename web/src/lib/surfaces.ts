@@ -110,6 +110,11 @@ export const BUTTON_DANGER_GHOST_SM = compact(
   ),
 );
 
+export const COMPOSER_BUTTON =
+  "inline-flex h-8 max-md:h-11 min-w-0 items-center justify-center gap-1 rounded-lg px-2 max-md:min-w-11 text-meta font-medium cursor-pointer transition-colors hover:bg-surface-700/50 aria-expanded:bg-surface-700/50 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500";
+
+export const COMPOSER_ICON_BUTTON = `${COMPOSER_BUTTON.replace("px-2", "px-0")} w-8 max-md:w-11 shrink-0 text-text-muted hover:text-text-primary`;
+
 /** A caption over a list's rows inside a panel, aligned with their 12px inset. */
 export const ROW_CAPTION = CAPTION.replace("px-1 mb-2", "px-3 pt-2.5 pb-1");
 

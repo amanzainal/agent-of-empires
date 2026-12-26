@@ -173,8 +173,9 @@ test("mobile composer footer keeps the Send action reachable when config control
   await expect.poll(() => mock.promptBodies.length).toBe(1);
   expect(mock.promptBodies[0]!.text).toBe("reachable on mobile");
 
-  // Mid-turn the cluster holds Stop and Queue, its widest state. An ancestor
+  // Mid-turn with a draft the cluster holds Stop and Queue, its widest state. An ancestor
   // clips the composer, so the footer's own scroll width cannot see overflow.
+  await page.getByRole("textbox", { name: /Add to the current turn|Queue a follow-up/ }).fill("a follow-up");
   for (const name of ["Stop", "Queue follow-up message"]) {
     const button = page.getByRole("button", { name, exact: true });
     await expect(button).toBeVisible();

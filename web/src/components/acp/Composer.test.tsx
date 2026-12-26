@@ -198,7 +198,7 @@ describe("toolbar and send", () => {
     expect(textarea().value).toBe("waiting draft");
   });
 
-  it("renders plugin composer-status beside the usage hint for this session only", () => {
+  it("renders plugin composer-status above the buttons for this session only", () => {
     const status = (id: string, session_id: string): PluginUiEntry => ({
       plugin_id: "acme.kit",
       slot: "composer-status",
@@ -207,12 +207,10 @@ describe("toolbar and send", () => {
       payload: { text: `status ${id}` },
     });
     entriesRef.current = [status("mine", "sess"), status("theirs", "other")];
-    mount({ sessionUsage: { used: 50_000, size: 200_000, cost: null } });
+    mount();
     const slot = screen.getByTestId("plugin-composer-status");
     expect(slot.textContent).toBe("status mine");
-    const trailing = screen.getByTestId("composer-trailing");
-    expect(trailing.contains(slot)).toBe(true);
-    expect(trailing.contains(screen.getByTestId("composer-usage"))).toBe(true);
+    expect(slot.nextElementSibling).toBe(screen.getByTestId("composer-footer"));
   });
 
   it("stages pasted image files and leaves text paste alone", async () => {

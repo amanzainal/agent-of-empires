@@ -48,6 +48,8 @@ export function isLoginAttemptPath(path: string): boolean {
 // `/api/sessions` is the poll that raises the Daemon unreachable banner, so its own failure is that banner.
 const SELF_REPORTED = new Set(["/api/sessions", "/api/suggestions", "/api/plugins/discover"]);
 
+const VOICE_INPUT_PATH = /^\/api\/plugins\/[^/]+\/browser-voice-input$/;
+
 const ACP_PROMPT_PATH = /^\/api\/sessions\/[^/]+\/acp\/prompt$/;
 
 /** The retryable `worker_not_ready` 503 of a prompt POST to a resuming worker. Reads a clone. */
@@ -77,7 +79,8 @@ export function installFetchErrorToasts(): void {
     const isApi = path.startsWith("/api/");
     const sameOrigin = isSameOrigin(rawUrl);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-    const toastFailures = isApi && !(method === "GET" && SELF_REPORTED.has(path.split("?")[0]!));
+    const toastFailures =
+      isApi && !VOICE_INPUT_PATH.test(path) && !(method === "GET" && SELF_REPORTED.has(path.split("?")[0]!));
 
     // `init.headers` replaces a Request's own headers, as in fetch.
     const baseHeaders = init?.headers ?? (input instanceof Request ? input.headers : undefined);

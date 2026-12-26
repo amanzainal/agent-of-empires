@@ -52,12 +52,16 @@ test("advertised pickers render; switching the model posts it and the chip follo
   const modelChip = page.getByTestId("config-option-model");
   await expect(modelChip).toBeVisible({ timeout: 15_000 });
   await expect(modelChip).toContainText("Claude Opus 4.7");
-  const effortControl = page.getByTestId("config-option-effort");
-  await expect(effortControl).toContainText("Default");
-  await expect(effortControl).toContainText("High");
+  await expect(modelChip).toContainText("Default");
 
   await modelChip.click();
+  const effortControl = page.getByTestId("config-option-effort");
+  await expect(effortControl.getByRole("radio", { name: "Default" })).toBeChecked();
+  await expect(effortControl).toContainText("High");
+  await page.keyboard.press("s");
+  await expect(page.getByRole("dialog", { name: "Model settings" })).toBeVisible();
   await page.getByTestId("config-option-model-value-claude-sonnet-4-6").click();
+  await expect(page.getByRole("textbox", { name: /Send a message/ })).toBeFocused();
 
   // POST shape: { config_id: "model", value: "claude-sonnet-4-6" }.
   await expect.poll(() => mock.configOptionBodies.length).toBeGreaterThan(0);

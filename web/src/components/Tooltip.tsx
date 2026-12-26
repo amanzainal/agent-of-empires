@@ -56,15 +56,17 @@ export function Tooltip({
     setPos(null);
   };
 
-  // Measure the trigger and the tooltip, center the tooltip below the trigger, and clamp it inside the viewport.
+  // Centered below the trigger, or above it where the space below is too short, and clamped inside the viewport.
   const place = () => {
     if (!triggerRef.current || !tipRef.current) return;
     const anchor = triggerRef.current.getBoundingClientRect();
     const tip = tipRef.current.getBoundingClientRect();
+    const below = anchor.bottom + 6;
+    const above = anchor.top - 6 - tip.height;
     setPos(
       clampMenuPosition({
         x: anchor.left + anchor.width / 2 - tip.width / 2,
-        y: anchor.bottom + 6,
+        y: below + tip.height > window.innerHeight - 8 && above >= 8 ? above : below,
         menuWidth: tip.width,
         menuHeight: tip.height,
         viewportWidth: window.innerWidth,

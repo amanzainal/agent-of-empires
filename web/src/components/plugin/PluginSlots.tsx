@@ -3,7 +3,7 @@
 // rendered by the sidebar.
 
 import { useRef, useState } from "react";
-import { ArrowUpRight, CircleAlert, Square } from "lucide-react";
+import { ArrowUpRight, Circle, Mic, MicOff } from "lucide-react";
 
 import { BROWSER_VOICE_MAX_DURATION_MS, invokePluginAction, type PluginUiEntry } from "../../lib/api";
 import { usePluginUiEntries, usePluginUiPoke } from "../../lib/pluginUiContext";
@@ -20,7 +20,7 @@ import {
   toneClasses,
   toneTextClass,
 } from "../../lib/pluginUi";
-import { CARD } from "../../lib/surfaces";
+import { CARD, COMPOSER_BUTTON, COMPOSER_ICON_BUTTON } from "../../lib/surfaces";
 import { PluginPaneBody } from "./PluginPane";
 
 // A plugin's tone tints the card, so it keeps CARD's shape and edge without its fill.
@@ -167,7 +167,7 @@ export function PluginComposerStatus({ sessionId }: { sessionId: string }) {
   if (entries.length === 0) return null;
   return (
     <div
-      className="flex max-h-14 min-w-0 flex-wrap items-center gap-1.5 overflow-y-auto"
+      className="flex max-h-14 flex-wrap items-center gap-1.5 overflow-y-auto px-3 py-1"
       data-testid="plugin-composer-status"
     >
       {entries.map((e) => (
@@ -200,9 +200,6 @@ export function PluginComposerActions({
   });
 }
 
-const COMPOSER_ACTION_CLASS =
-  "inline-flex h-8 items-center justify-center gap-1 rounded-md border border-surface-700 bg-surface-800 px-2.5 text-[12px] md:text-meta hover:bg-surface-700 disabled:cursor-not-allowed disabled:opacity-60 transition-colors duration-100";
-
 function isVoiceInput(entry: PluginUiEntry): boolean {
   const action = entry.payload.browser_action;
   return isObject(action) && str(action, "kind") === "voice-input";
@@ -233,29 +230,27 @@ function VoiceInputButton({
   const idleTitle = supported
     ? payloadStr(entry, "tooltip") || label
     : "Browser microphone capture needs a microphone and a secure (https) page";
-  const copy: Record<BrowserVoicePhase, { text: string; title: string; name: string }> = {
-    idle: { text: label, title: idleTitle, name: label },
-    starting: { text: "Cancel", title: "Cancel microphone request", name: "Cancel microphone request" },
+  const copy: Record<BrowserVoicePhase, { title: string; name: string }> = {
+    idle: { title: idleTitle, name: label },
+    starting: { title: "Cancel microphone request", name: "Cancel microphone request" },
     recording: {
-      text: `Stop ${elapsed}`,
       title: `Recording. Click to stop. Maximum ${BROWSER_VOICE_MAX_DURATION_MS / 60_000} minutes.`,
       name: `Stop dictation recording, ${elapsed} elapsed`,
     },
-    uploading: { text: "Transcribing…", title: "Transcribing dictation", name: "Transcribing dictation" },
-    error: { text: error?.label ?? label, title: error?.message ?? label, name: error?.message ?? label },
+    uploading: { title: "Transcribing dictation", name: "Transcribing dictation" },
+    error: { title: error ?? label, name: error ?? label },
   };
-  const { text, title, name } = copy[phase];
+  const { title, name } = copy[phase];
   const canStop = phase === "starting" || phase === "recording";
-  const alert = phase === "recording" || phase === "error";
   const icon =
     phase === "starting" || phase === "uploading" ? (
-      <Spinner className="size-3.5" />
+      <Mic className="size-4 shrink-0 animate-pulse" aria-hidden />
     ) : phase === "recording" ? (
-      <Square className="size-3 fill-current" aria-hidden />
+      <Circle className="size-2.5 animate-pulse fill-current motion-reduce:animate-none" aria-hidden />
     ) : phase === "error" ? (
-      <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+      <MicOff className="size-4 shrink-0" aria-hidden />
     ) : (
-      renderIcon(lucideIcon(payloadStr(entry, "icon")), "size-3.5 shrink-0")
+      renderIcon(lucideIcon(payloadStr(entry, "icon")) ?? Mic, "size-4 shrink-0")
     );
   return (
     <button
@@ -269,10 +264,14 @@ function VoiceInputButton({
       data-testid="plugin-composer-action"
       data-browser-action="voice-input"
       data-voice-phase={phase}
-      className={`${COMPOSER_ACTION_CLASS} ${alert ? "text-status-error" : toneClasses(entryTone(entry))}`}
+      className={
+        phase === "recording"
+          ? `${COMPOSER_BUTTON} text-status-error-text`
+          : `${COMPOSER_ICON_BUTTON} disabled:opacity-60 ${phase === "error" ? "!text-status-error-text" : ""}`
+      }
     >
       {icon}
-      <span className="max-w-32 truncate">{text}</span>
+      {phase === "recording" && <span className="tabular-nums">{elapsed}</span>}
     </button>
   );
 }
@@ -317,7 +316,7 @@ function ComposerActionButton({
       aria-label={label}
       aria-busy={posting || undefined}
       data-testid="plugin-composer-action"
-      className={`${COMPOSER_ACTION_CLASS} ${toneClasses(entryTone(entry))}`}
+      className={`${COMPOSER_BUTTON} ${toneTextClass(entryTone(entry))}`}
     >
       {posting ? (
         <Spinner className="size-3.5" />

@@ -1,15 +1,20 @@
-// Config pickers stay on the confirmed value while the pending choice is disabled.
+// One menu for the model, its effort and switches, and the provider. Each stays on the confirmed value while the
+// pending choice is disabled.
 
-import { ChevronUp } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ChevronDown } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import type { ConfigOptionChoice, ConfigOptionDescriptor, AcpState } from "../../lib/acpTypes";
 import { useAgentDisplayNames } from "../../lib/agentDisplayName";
 import { loadSessionModelDefault, saveAgentModelDefault, type AgentModelDefault } from "../../lib/agentModelDefault";
+import { useIsCoarsePointer } from "../../hooks/useIsCoarsePointer";
 import { isImeComposing } from "../../lib/ime";
-import { INPUT, MENU, MENU_HEADING, MENU_ITEM, MENU_OPTION_ROW } from "../../lib/surfaces";
+import { COMPOSER_BUTTON, INPUT, MENU, MENU_HEADING, MENU_ITEM } from "../../lib/surfaces";
 import { REJECTED_ERROR, UNCERTAIN_ERROR } from "../../lib/settingsStore";
 import { toastBus } from "../../lib/toastBus";
+import { useOutsideDismiss } from "../useOutsideDismiss";
+import { AuthStatusHint, OptionRow } from "./ComposerControls";
+import { useComposerMenuLayout } from "./useComposerMenuLayout";
 
 /** The Session whose next spawn's default the picker offers; the Daemon names the profile and Agent it saves under. */
 export interface ModelDefaultTarget {
@@ -34,9 +39,10 @@ interface Props {
   providerLockedReason?: string | null;
   /** Offers the picked model as the Agent's default; absent where Settings can't be written. */
   modelDefault?: ModelDefaultTarget | null;
+  authStatus?: AcpState["authStatus"];
+  onPicked?: () => void;
 }
 
-const MODEL_LABEL_MAX = 24;
 /** Synthetic id; aoe owns this pick, so it is not an agent config option. */
 const PROVIDER_OPTION_ID = "aoe-provider";
 const PROVIDERS: ConfigOptionChoice[] = [
@@ -44,21 +50,10 @@ const PROVIDERS: ConfigOptionChoice[] = [
   { value: "bedrock", name: "Bedrock", description: "AWS credentials from the host" },
   { value: "vertex", name: "Vertex AI", description: "GCP credentials from the host" },
 ];
-// The floor only picks the open direction; height always clamps to the available space.
-const MENU_MAX_HEIGHT_CAP = 288;
-const MENU_MAX_HEIGHT_FLOOR = 120;
-const MENU_VIEWPORT_MARGIN = 8;
-const EFFORT_SEGMENTED_MAX_COUNT = 5;
-const EFFORT_SEGMENTED_MAX_TOTAL_LABEL_LEN = 40;
-/** A menu row with a second line of description, so its trailing state sits by the first line. */
-const OPTION_ROW_CURRENT = `${MENU_OPTION_ROW.replace("text-text-secondary", "text-text-primary")} bg-surface-700/40`;
+const SEARCH_MIN_MODELS = 8;
+const SECTION = "border-t border-surface-700/50";
 /** The model default row, pinned under the list as it scrolls. */
 const FOOTER_ROW = "sticky bottom-0 border-t border-surface-700/50 bg-surface-800";
-
-function truncate(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return s.slice(0, Math.max(0, max - 1)) + "…";
-}
 
 function findByCategory(
   options: ConfigOptionDescriptor[],
@@ -73,10 +68,7 @@ function isModelConfigToggle(option: ConfigOptionDescriptor): boolean {
   return option.category === "model_config" && values.length === 2 && values[0] === "off" && values[1] === "on";
 }
 
-/** Reuses the config-option dropdown so the provider pick gets its placement,
- *  keyboard handling and pending state for free. While unpinned the list leads
- *  with a non-selectable entry naming that state: the dropdown already refuses
- *  to re-pick the current value, and there is no way back to unpinned once a
+/** While unpinned the list leads with an entry naming that state. There is no way back to unpinned once a
  *  provider is chosen. */
 function providerDescriptor(provider: string | null | undefined): ConfigOptionDescriptor {
   return {
@@ -84,9 +76,7 @@ function providerDescriptor(provider: string | null | undefined): ConfigOptionDe
     name: "Provider",
     category: "provider",
     current_value: provider ?? "",
-    options: provider
-      ? PROVIDERS
-      : [{ value: "", name: "Host default", description: "Set by the host environment" }, ...PROVIDERS],
+    options: provider ? PROVIDERS : [{ value: "", name: "Host default" }, ...PROVIDERS],
   };
 }
 
@@ -99,48 +89,126 @@ export function SessionConfigControls({
   onSetProvider,
   providerLockedReason,
   modelDefault,
+  authStatus,
+  onPicked,
 }: Props) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const popoverId = useId();
+  const menuLayout = useComposerMenuLayout(open, ref, popoverRef);
   const model = findByCategory(configOptions, "model");
   const effort = findByCategory(configOptions, "thought_level");
   const toggles = configOptions.filter(isModelConfigToggle);
+  const pendingOf = (option: ConfigOptionDescriptor) =>
+    pendingConfigOption?.configId === option.id ? pendingConfigOption.value : null;
 
-  if (!model && !effort && toggles.length === 0 && !onSetProvider) return null;
+  useOutsideDismiss(open, [ref], (e) => {
+    setOpen(false);
+    if (e.type === "keydown") triggerRef.current?.focus({ preventScroll: true });
+  });
+
+  if (!model && !effort && toggles.length === 0 && !onSetProvider)
+    return <AuthStatusHint authStatus={authStatus ?? null} />;
+
+  const providerOption = onSetProvider ? providerDescriptor(provider) : null;
+  const on = toggles.filter((toggle) => toggle.current_value === "on").map((toggle) => toggle.name);
+  const primary = currentName(model ?? effort ?? providerOption) ?? "Options";
+  const rest = [model && effort ? currentName(effort) : null, ...on].filter((name) => !!name).join(" · ");
+  const label = [primary, rest].filter(Boolean).join(" · ");
+  const close = (keyboard: boolean) => {
+    // Keyboard activation unmounts the focused element, so hand focus back before the menu goes away.
+    if (keyboard) triggerRef.current?.focus({ preventScroll: true });
+    setOpen(false);
+    onPicked?.();
+  };
 
   return (
-    <div data-testid="session-config-controls" className="contents">
-      {model && (
-        <ModelDropdown
-          option={model}
-          pending={pendingConfigOption?.configId === model.id ? pendingConfigOption.value : null}
-          onSelect={(value) => onSetConfigOption(model.id, value)}
-          modelDefault={modelDefault}
-        />
-      )}
-      {effort && (
-        <EffortControl
-          option={effort}
-          pending={pendingConfigOption?.configId === effort.id ? pendingConfigOption.value : null}
-          onSelect={(value) => onSetConfigOption(effort.id, value)}
-        />
-      )}
-      {toggles.map((toggle) => (
-        <ModelConfigToggle
-          key={toggle.id}
-          option={toggle}
-          pending={pendingConfigOption?.configId === toggle.id ? pendingConfigOption.value : null}
-          onSelect={(value) => onSetConfigOption(toggle.id, value)}
-        />
-      ))}
-      {onSetProvider && (
-        <ModelDropdown
-          option={providerDescriptor(provider)}
-          pending={providerPending ?? null}
-          onSelect={(value) => onSetProvider(value)}
-          lockedReason={providerLockedReason ?? (providerPending ? "Switching provider" : null)}
-        />
+    <div ref={ref} data-testid="session-config-controls" className="min-w-0 md:relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? popoverId : undefined}
+        title={label}
+        aria-label={`Model settings: ${label}`}
+        data-testid={model ? `config-option-${model.id}` : "session-config-trigger"}
+        className={`${COMPOSER_BUTTON} max-w-full text-text-secondary hover:text-text-primary`}
+      >
+        <span className="truncate">
+          {primary}
+          {rest && <span className="hidden text-text-dim @lg/composer:inline"> · {rest}</span>}
+        </span>
+        <ChevronDown className="hidden size-3.5 shrink-0 opacity-60 @lg/composer:block" aria-hidden />
+      </button>
+      {open && (
+        <div
+          ref={popoverRef}
+          id={popoverId}
+          role="dialog"
+          aria-label="Model settings"
+          data-owns-escape="open"
+          data-no-bare-shortcuts
+          className={[
+            `absolute right-0 z-30 w-80 overflow-y-auto overscroll-contain max-md:inset-x-0 max-md:w-auto ${MENU}`,
+            menuLayout.className,
+          ].join(" ")}
+          style={menuLayout.style}
+        >
+          {model && (
+            <ModelList
+              option={model}
+              pending={pendingOf(model)}
+              onSelect={(value) => onSetConfigOption(model.id, value)}
+              modelDefault={modelDefault}
+              onDone={close}
+            />
+          )}
+          {effort && (
+            <EffortSegmented
+              option={effort}
+              pending={pendingOf(effort)}
+              onSelect={(value) => onSetConfigOption(effort.id, value)}
+            />
+          )}
+          {toggles.map((toggle) => (
+            <ModelConfigToggle
+              key={toggle.id}
+              option={toggle}
+              pending={pendingOf(toggle)}
+              onSelect={(value) => onSetConfigOption(toggle.id, value)}
+            />
+          ))}
+          {onSetProvider && providerOption && (
+            <ProviderRow
+              option={providerOption}
+              pending={providerPending ?? null}
+              onSelect={(value) => onSetProvider(value)}
+              lockedReason={providerLockedReason ?? (providerPending ? "Switching…" : null)}
+              onDone={close}
+            />
+          )}
+          {authStatus && (
+            <div
+              className={`${SECTION} flex items-center px-3 py-1.5 max-md:py-3 max-md:text-[15px] md:text-body text-text-secondary`}
+            >
+              <span className="flex-1">Account</span>
+              <AuthStatusHint authStatus={authStatus} />
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
+}
+
+function currentName(option: ConfigOptionDescriptor | null | undefined): string | null {
+  if (!option) return null;
+  const current = option.options.find((o) => o.value === option.current_value) ?? option.options[0];
+  return current?.name ?? option.current_value;
 }
 
 interface SubProps {
@@ -148,73 +216,30 @@ interface SubProps {
   /** The value in flight for this option, if any. */
   pending: string | null;
   onSelect: (value: string) => void | Promise<void>;
-  /** Disables the trigger and explains why. */
-  lockedReason?: string | null;
-  modelDefault?: ModelDefaultTarget | null;
 }
 
-interface MenuLayout {
-  direction: "up" | "down";
-  maxHeight: number;
-}
-
-const DEFAULT_MENU_LAYOUT: MenuLayout = { direction: "up", maxHeight: MENU_MAX_HEIGHT_CAP };
-
-/** Open upward when a floor's worth of room exists, else toward the roomier side.
- *  Uses the visual viewport: iOS `innerHeight` ignores the keyboard, and a zoom offset
- *  shifts both visible edges. */
-function computeMenuLayout(rect: DOMRect, viewportHeight: number, viewportTop = 0): MenuLayout {
-  const spaceAbove = rect.top - viewportTop - MENU_VIEWPORT_MARGIN;
-  const spaceBelow = viewportTop + viewportHeight - rect.bottom - MENU_VIEWPORT_MARGIN;
-  let direction: "up" | "down";
-  let available: number;
-  if (spaceAbove >= MENU_MAX_HEIGHT_FLOOR) {
-    direction = "up";
-    available = spaceAbove;
-  } else if (spaceBelow >= MENU_MAX_HEIGHT_FLOOR || spaceBelow > spaceAbove) {
-    direction = "down";
-    available = spaceBelow;
-  } else {
-    direction = "up";
-    available = spaceAbove;
-  }
-  return { direction, maxHeight: Math.max(0, Math.min(MENU_MAX_HEIGHT_CAP, available)) };
-}
-
-function ModelDropdown({ option, pending, onSelect, lockedReason, modelDefault }: SubProps) {
-  const [open, setOpen] = useState(false);
-  if (lockedReason && open) setOpen(false);
+function ModelList({
+  option,
+  pending,
+  onSelect,
+  modelDefault,
+  onDone,
+}: SubProps & { modelDefault?: ModelDefaultTarget | null; onDone: (keyboard: boolean) => void }) {
   const [query, setQuery] = useState("");
-  const [menuLayout, setMenuLayout] = useState<MenuLayout>(DEFAULT_MENU_LAYOUT);
-  const ref = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const isCoarse = useIsCoarsePointer();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const currentOptionRef = useRef<HTMLButtonElement | null>(null);
-  const menuId = `config-option-menu-${option.id}`;
-  const current = option.options.find((o) => o.value === option.current_value) ?? option.options[0];
-  const label = current?.name ?? option.current_value;
-  const searchable = option.category === "model";
+  const searchable = option.options.length >= SEARCH_MIN_MODELS;
   const terms = query.trim().toLowerCase().split(/\s+/);
-  const filteredOptions = searchable
-    ? option.options.filter((opt) => {
-        const text = `${opt.name} ${opt.value}`.toLowerCase();
-        return terms.every((term) => text.includes(term));
-      })
-    : option.options;
+  const filteredOptions = option.options.filter((opt) => {
+    const text = `${opt.name} ${opt.value}`.toLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
 
-  const onMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!searchable) return;
-    // Composition keys belong to the IME, not the menu. Escape additionally has to be kept from the
-    // document listener below, which would close the picker.
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    // Composition keys belong to the IME, not the menu; an Escape that ends one must not close it.
     if (isImeComposing(e)) {
       if (e.key === "Escape") e.stopPropagation();
-      return;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus({ preventScroll: true });
       return;
     }
     const items = Array.from(
@@ -231,6 +256,9 @@ function ModelDropdown({ option, pending, onSelect, lockedReason, modelDefault }
       const next = e.key === "ArrowDown" ? (index + 1) % items.length : (index <= 0 ? items.length : index) - 1;
       items[next]?.focus({ preventScroll: true });
       items[next]?.scrollIntoView({ block: "nearest" });
+    } else if ((e.key === "Home" || e.key === "End") && !(e.target instanceof HTMLInputElement)) {
+      e.preventDefault();
+      items.at(e.key === "Home" ? 0 : -1)?.focus();
     } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
       e.preventDefault();
       // Only a model: with no match the default row would be the first item, and Enter would save it.
@@ -240,47 +268,13 @@ function ModelDropdown({ option, pending, onSelect, lockedReason, modelDefault }
     }
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  // visualViewport events catch the soft keyboard, which fires no window resize.
   useLayoutEffect(() => {
-    if (!open) return;
-    const vv = typeof window !== "undefined" ? window.visualViewport : null;
-    const recompute = () => {
-      const rect = ref.current?.getBoundingClientRect();
-      if (!rect) return;
-      setMenuLayout(computeMenuLayout(rect, vv?.height ?? window.innerHeight, vv?.offsetTop ?? 0));
-    };
-    recompute();
-    window.addEventListener("resize", recompute);
-    window.addEventListener("scroll", recompute, true);
-    vv?.addEventListener("resize", recompute);
-    vv?.addEventListener("scroll", recompute);
-    return () => {
-      window.removeEventListener("resize", recompute);
-      window.removeEventListener("scroll", recompute, true);
-      vv?.removeEventListener("resize", recompute);
-      vv?.removeEventListener("scroll", recompute);
-    };
-  }, [open]);
+    if (!searchable) currentOptionRef.current?.focus({ preventScroll: true });
+  }, [searchable]);
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
-    if (!open || !searchable || !menu) return;
+    if (!menu) return;
     const selected = currentOptionRef.current;
     if (query.trim() || !selected) {
       menu.scrollTop = 0;
@@ -289,113 +283,108 @@ function ModelDropdown({ option, pending, onSelect, lockedReason, modelDefault }
     const itemRect = selected.getBoundingClientRect();
     const menuRect = menu.getBoundingClientRect();
     menu.scrollTop += itemRect.top - menuRect.top - (menu.clientHeight - itemRect.height) / 2;
-  }, [open, searchable, query, option.current_value, menuLayout.maxHeight]);
+  }, [query, option.current_value]);
 
   return (
-    <div ref={ref} className="relative">
+    <div onKeyDown={onKeyDown}>
+      <div className={MENU_HEADING}>{option.name}</div>
+      {searchable && (
+        <div className="px-2 pb-2">
+          <input
+            type="text"
+            autoFocus={!isCoarse}
+            autoComplete="off"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label="Search models"
+            placeholder="Search models..."
+            className={INPUT}
+          />
+        </div>
+      )}
+      <div ref={menuRef} role="menu" aria-label={option.name} className={searchable ? "max-h-64 overflow-y-auto" : ""}>
+        {filteredOptions.length === 0 && (
+          <div role="status" className="px-3 py-2 text-[13px] md:text-body text-text-secondary">
+            {query.trim() ? "No models match your search." : "No models available."}
+          </div>
+        )}
+        {filteredOptions.map((opt) => {
+          const isCurrent = opt.value === option.current_value;
+          return (
+            <OptionRow
+              key={opt.value}
+              ref={isCurrent ? currentOptionRef : undefined}
+              role="menuitem"
+              testId={`config-option-${option.id}-value-${opt.value}`}
+              choice={opt}
+              isCurrent={isCurrent}
+              isPending={pending === opt.value}
+              onPick={(keyboard) => {
+                onDone(keyboard);
+                if (!isCurrent) void onSelect(opt.value);
+              }}
+            />
+          );
+        })}
+        {modelDefault && (
+          <ModelDefaultItem
+            // A new Session or Agent starts from loading, not the last one's default.
+            key={`${modelDefault.sessionId}\0${modelDefault.agent}`}
+            target={modelDefault}
+            option={option}
+            onDone={onDone}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
+function ProviderRow({
+  option,
+  pending,
+  onSelect,
+  lockedReason,
+  onDone,
+}: SubProps & { lockedReason: string | null; onDone: (keyboard: boolean) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  if (lockedReason && expanded) setExpanded(false);
+  return (
+    <div className={SECTION}>
       <button
-        ref={triggerRef}
         type="button"
-        onClick={() => {
-          setQuery("");
-          setOpen((v) => !v);
-        }}
         disabled={!!lockedReason}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        title={lockedReason ?? `${option.name}: ${label}`}
-        aria-label={`${option.name}: ${label}`}
+        aria-expanded={expanded}
+        aria-controls={expanded ? listId : undefined}
+        onClick={() => setExpanded((v) => !v)}
         data-testid={`config-option-${option.id}`}
-        className={[
-          "inline-flex items-center gap-1 rounded-md border border-surface-700 bg-surface-800/60 px-2 py-1 text-[11px] md:text-meta font-medium",
-          "text-text-secondary",
-          "transition-colors hover:border-brand-600/60 hover:text-text-primary",
-          "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-surface-700 disabled:hover:text-text-secondary",
-        ].join(" ")}
+        className={MENU_ITEM}
       >
-        <span>{truncate(label, MODEL_LABEL_MAX)}</span>
-        <ChevronUp className="h-3 w-3 opacity-70" />
+        <span className="flex-1 shrink-0">{option.name}</span>
+        {!expanded && <span className="truncate text-meta text-text-dim">{lockedReason ?? currentName(option)}</span>}
+        <ChevronDown className={`size-3.5 shrink-0 opacity-60 ${expanded ? "rotate-180" : ""}`} aria-hidden />
       </button>
-      {open && (
-        <div
-          id={menuId}
-          onKeyDown={onMenuKeyDown}
-          className={[
-            `absolute left-0 z-30 flex w-72 flex-col overflow-hidden ${MENU}`,
-            menuLayout.direction === "up" ? "bottom-full mb-1" : "top-full mt-1",
-          ].join(" ")}
-          style={{ maxHeight: menuLayout.maxHeight }}
-        >
-          <div className={`shrink-0 ${MENU_HEADING}`}>{option.name}</div>
-          {searchable && (
-            <div className="shrink-0 border-b border-surface-700/50 px-2 pb-2">
-              <input
-                type="text"
-                autoFocus
-                autoComplete="off"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                aria-label="Search models"
-                placeholder="Search models..."
-                className={INPUT}
-              />
-            </div>
-          )}
-          <div ref={menuRef} role="menu" aria-label={option.name} className="min-h-0 overflow-y-auto">
-            {searchable && filteredOptions.length === 0 && (
-              <div role="status" className="px-3 py-2 text-[13px] md:text-body text-text-secondary">
-                {query.trim() ? "No models match your search." : "No models available."}
-              </div>
-            )}
-            {filteredOptions.map((opt) => {
-              const isCurrent = opt.value === option.current_value;
-              const isPending = pending === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  ref={isCurrent ? currentOptionRef : undefined}
-                  type="button"
-                  role="menuitem"
-                  disabled={!!lockedReason || isPending}
-                  onClick={(e) => {
-                    // Keyboard activation (detail 0, native or the search field's click()) unmounts the
-                    // focused element, so hand focus back to the trigger before the menu goes away.
-                    if (e.detail === 0) triggerRef.current?.focus({ preventScroll: true });
-                    if (lockedReason || isPending || isCurrent) {
-                      setOpen(false);
-                      return;
-                    }
-                    setOpen(false);
-                    void onSelect(opt.value);
-                  }}
-                  data-testid={`config-option-${option.id}-value-${opt.value}`}
-                  className={isCurrent ? OPTION_ROW_CURRENT : MENU_OPTION_ROW}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{opt.name}</span>
-                    {opt.description && <span className="block text-meta text-text-secondary">{opt.description}</span>}
-                  </span>
-                  {isCurrent && !isPending && (
-                    <span className="shrink-0 text-[11px] md:text-meta text-brand-500">Active</span>
-                  )}
-                  {isPending && <span className="shrink-0 text-[11px] md:text-meta text-text-dim">…</span>}
-                </button>
-              );
-            })}
-            {modelDefault && (
-              <ModelDefaultItem
-                // A new Session or Agent starts from loading, not the last one's default.
-                key={`${modelDefault.sessionId}\0${modelDefault.agent}`}
-                target={modelDefault}
-                option={option}
-                onDone={(keyboard) => {
-                  if (keyboard) triggerRef.current?.focus({ preventScroll: true });
-                  setOpen(false);
+      {expanded && (
+        <div ref={reveal} id={listId} role="group" aria-label={option.name}>
+          {option.options.map((opt) => {
+            const isCurrent = opt.value === option.current_value;
+            return (
+              <OptionRow
+                key={opt.value}
+                testId={`config-option-${option.id}-value-${opt.value}`}
+                choice={opt}
+                isCurrent={isCurrent}
+                isPending={pending === opt.value}
+                onPick={(keyboard) => {
+                  onDone(keyboard);
+                  if (!isCurrent) void onSelect(opt.value);
                 }}
               />
-            )}
-          </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -478,6 +467,8 @@ function ModelDefaultItem({
       type="button"
       role="menuitemcheckbox"
       data-model-default
+      aria-label={`Default for new ${agentLabel} Sessions in Structured view`}
+      title={`Default for new ${agentLabel} Sessions in Structured view`}
       aria-checked={checked}
       aria-disabled={inert || undefined}
       onClick={(e) => {
@@ -495,19 +486,9 @@ function ModelDefaultItem({
       >
         {checked ? "✓" : ""}
       </span>
-      Default for new {agentLabel} Sessions in Structured view
+      Default for new {agentLabel} Sessions
     </button>
   );
-}
-
-function EffortControl(props: SubProps) {
-  const { option } = props;
-  const totalLabelLen = option.options.reduce((acc, o) => acc + o.name.length, 0);
-  const useSegmented =
-    option.options.length > 0 &&
-    option.options.length <= EFFORT_SEGMENTED_MAX_COUNT &&
-    totalLabelLen <= EFFORT_SEGMENTED_MAX_TOTAL_LABEL_LEN;
-  return useSegmented ? <EffortSegmented {...props} /> : <ModelDropdown {...props} />;
 }
 
 /** Shows the confirmed value; a rejected flip never shows as on. */
@@ -519,58 +500,61 @@ function ModelConfigToggle({ option, pending, onSelect }: SubProps) {
       role="switch"
       aria-checked={isOn}
       aria-label={option.name}
-      disabled={pending !== null}
-      onClick={() => void onSelect(isOn ? "off" : "on")}
-      title={option.description ?? `${option.name}: ${isOn ? "On" : "Off"}`}
+      aria-disabled={pending !== null || undefined}
+      onClick={() => pending === null && void onSelect(isOn ? "off" : "on")}
+      title={option.description ?? undefined}
       data-testid={`config-option-${option.id}`}
-      className={[
-        "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] md:text-meta font-medium transition-colors",
-        isOn
-          ? "border-brand-600/60 bg-brand-600/20 text-text-primary"
-          : "border-surface-700 bg-surface-800/60 text-text-secondary hover:text-text-primary",
-        pending !== null ? "cursor-not-allowed opacity-50" : "",
-      ].join(" ")}
+      className={`${MENU_ITEM} ${SECTION} aria-disabled:opacity-50`}
     >
-      {option.name}
-      <span className="text-[10px] md:text-meta uppercase">{pending !== null ? "…" : isOn ? "On" : "Off"}</span>
+      <span className="min-w-0 flex-1">{option.name}</span>
+      <span
+        aria-hidden
+        className={`flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${isOn ? "justify-end bg-brand-600" : "bg-surface-600"}`}
+      >
+        <span className="size-3 rounded-full bg-white shadow-sm" />
+      </span>
     </button>
   );
 }
 
 function EffortSegmented({ option, pending, onSelect }: SubProps) {
   return (
-    <div
-      role="radiogroup"
-      aria-label={option.name}
-      data-testid={`config-option-${option.id}`}
-      className="inline-flex items-center gap-0.5 rounded-md border border-surface-700 bg-surface-800/60 p-0.5"
-    >
-      {option.options.map((opt) => {
-        const isCurrent = opt.value === option.current_value;
-        const isPending = pending === opt.value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            role="radio"
-            aria-checked={isCurrent}
-            disabled={isPending}
-            onClick={() => {
-              if (isPending || isCurrent) return;
-              void onSelect(opt.value);
-            }}
-            title={opt.description ?? `${option.name}: ${opt.name}`}
-            data-testid={`config-option-${option.id}-value-${opt.value}`}
-            className={[
-              "rounded px-2 py-0.5 text-[11px] md:text-meta font-medium transition-colors",
-              isCurrent ? "bg-brand-600/20 text-text-primary" : "text-text-secondary hover:text-text-primary",
-              isPending ? "cursor-not-allowed opacity-50" : "",
-            ].join(" ")}
-          >
-            {opt.name}
-          </button>
-        );
-      })}
+    <div className={`${SECTION} pb-2`}>
+      <div className={MENU_HEADING}>{option.name}</div>
+      <div
+        role="radiogroup"
+        aria-label={option.name}
+        data-testid={`config-option-${option.id}`}
+        className="flex flex-wrap gap-1 px-2"
+      >
+        {option.options.map((opt) => {
+          const isCurrent = opt.value === option.current_value;
+          const isPending = pending === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={isCurrent}
+              aria-disabled={isPending || undefined}
+              onClick={() => {
+                if (!isCurrent && !isPending) void onSelect(opt.value);
+              }}
+              title={opt.description ?? undefined}
+              data-testid={`config-option-${option.id}-value-${opt.value}`}
+              className={[
+                "h-7 max-md:h-11 cursor-pointer rounded-lg px-2.5 text-meta font-medium transition-colors",
+                "aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
+                isCurrent
+                  ? "bg-surface-600 text-text-primary"
+                  : "text-text-secondary hover:bg-surface-700/60 hover:text-text-primary",
+              ].join(" ")}
+            >
+              {opt.name}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

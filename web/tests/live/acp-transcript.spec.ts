@@ -98,7 +98,9 @@ test("staged composer image survives session switch and reload", async ({ page, 
 
   await openStructuredView(page, serve, source);
   // Attach stays disabled until the agent's image capability arrives.
-  await expect(page.getByRole("button", { name: /Attach files/ })).toBeEnabled({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await expect(page.getByRole("menuitem", { name: "Attach files" })).toBeEnabled({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
   await page.locator('input[type="file"]').setInputFiles({
     name: "shot.png",
     mimeType: "image/png",

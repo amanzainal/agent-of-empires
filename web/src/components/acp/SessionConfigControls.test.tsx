@@ -66,6 +66,7 @@ describe("SessionConfigControls", () => {
     const notOnOff = option("tier", "Tier", "model_config", ["Standard", "Priority"]);
     const wrongCategory = { ...toggle("beta", "Beta", "off"), category: "future_category" };
     const { onSetConfigOption } = mount([MODEL, FAST, ULTRACODE, notOnOff, wrongCategory]);
+    fireEvent.click(byId("model")!);
 
     expect(screen.getAllByRole("switch").map((el) => el.getAttribute("aria-label"))).toEqual([
       "Fast mode",
@@ -89,6 +90,7 @@ describe("SessionConfigControls", () => {
         ...MODEL.options,
         { value: "stepcode-openai/gpt-6.1-sol-sys-paygo", name: "GPT 6.1 Sol" },
         { value: "stepcode/deepseek-v4-flash-wandb", name: "DeepSeek V4 Flash" },
+        ...["a", "b", "c", "d"].map((id) => ({ value: `other-${id}`, name: `Other ${id}` })),
       ],
     };
     const { onSetConfigOption } = mount([models]);
@@ -130,9 +132,10 @@ describe("provider picker", () => {
       onSetProvider: onSet,
     };
     const { rerender } = render(<SessionConfigControls {...props} providerPending="bedrock" />);
+    fireEvent.click(screen.getByTestId("session-config-trigger"));
     expect(screen.getByTestId("config-option-aoe-provider").hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByTestId("config-option-aoe-provider"));
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Provider" })).toBeNull();
     expect(onSet).not.toHaveBeenCalled();
     rerender(<SessionConfigControls {...props} />);
     fireEvent.click(screen.getByTestId("config-option-aoe-provider"));
