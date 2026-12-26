@@ -9,7 +9,8 @@ It works on Linux, WSL and macOS.
 
 ## 1. Install the tools
 
-- The prerequisites in [docs/installation.md](docs/installation.md), with Node.js 22.12 or newer and a C compiler.
+- The prerequisites in [docs/installation.md](docs/installation.md), with Node.js 22.12 or newer.
+- On Ubuntu: `sudo apt install tmux git build-essential curl`.
 - [rustup](https://rustup.rs). It installs the Rust version that `rust-toolchain.toml` names.
 - [Go](https://go.dev/dl/) 1.27.1 or newer, only for the usage badge.
 - Claude Code, signed in.
